@@ -1,0 +1,9 @@
+{
+  "policyVersion": "v2",
+  "role": "backend_developer",
+  "level": "mid",
+  "currency": "KRW",
+  "period": "annual",
+  "ruleId": "synthetic-backend-mid-band-v2",
+  "band": { "min": 50000000, "max": 65000000 }
+}

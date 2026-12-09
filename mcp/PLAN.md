@@ -1,7 +1,7 @@
 # 처우 MCP 서버 계획
 
-- 버전 1 · 2026-12-09 · 상태: 계획(승인 대기, 구현 전)
-- 담당: **미정** (초안 작성: Mars). 담당자가 정해지면 이 줄을 고칩니다.
+- 버전 1 · 2026-12-09 · 상태: 가상 정책을 사용하는 로컬 구현과 검증
+- 담당: **Earth** (초안 작성: Mars)
 - 읽은 문서: [프로젝트 계획](../docs/PLAN.md) 3·5·7절, [인계](../docs/handoff.md) 1·2절, [공통 계약·평가 범위](../docs/scope-hr-langgraph.md), [통합 계획](../docs/INTEGRATION_PLAN.md)
 
 ## 1. 범위
@@ -71,4 +71,17 @@
 ## 6. 브랜치
 
 - 작업 브랜치: `feat/mcp-compensation` (main의 공통 문서 커밋에서 분기)
-- 병렬 작업 시 worktree: `../hr-wt/feat-mcp-compensation`
+- 병렬 작업 시 worktree: `../hr-wt/feat-mcp`
+
+## 7. 로컬 실행
+
+```sh
+npm ci
+npm run build
+npm test
+PORT=3100 npm start
+```
+
+접속 주소는 `http://127.0.0.1:3100/mcp`입니다. `MCP_CONTRACT_FIXTURE`에 공통 예시 JSON의 경로를 지정하고 `npm test`를 실행하면, 모듈 자체 테스트에 더해 해당 예시의 입력과 응답을 실제 MCP 호출로 대조합니다.
+
+연봉·KRW·백엔드 중급 규칙만 가상 정책에 포함됩니다. `band.min`과 `band.max`는 합성 예시의 형식입니다. 검증 연차를 직급으로 바꾸는 기준, 환율, 월급을 연봉으로 바꾸는 기준과 최종 응답 형식은 결정이 필요합니다.

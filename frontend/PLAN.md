@@ -29,7 +29,7 @@
 | F1. 계획서 | 이 문서 | kssk3 승인 |
 | F2. 실행 환경 | `package.json`, 잠금 파일, `astro.config.mjs`, `tsconfig.json`(strict), `.env.example`(`PUBLIC_API_BASE_URL`) | `npm ci && npm run build && npm run check` 통과 |
 | F3. API 호출부 | `src/lib/api.ts`(제출·조회), 응답 런타임 검사, 오류 타입(입력 오류·권한·없음·충돌·서버·네트워크) | `docs/` 예시 JSON 전체로 단위 테스트 통과, 모르는 상태 값은 오류로 표시 |
-| F4. 모의 서버 | `mock/` — `docs/` 예시를 그대로 돌려주고 상태 전이를 재현 | 진행 중 → 발행 완료(Notion URL), 진행 중 → `needs_review`(남은 이견), 발행 확인 대기, 같은 키 재요청 시 같은 `thread_id`, 409, 404 재현 |
+| F4. 모의 서버 | `mock/` — `docs/` 예시를 그대로 돌려주고 상태 전이를 재현 | 진행 중 → 발행 완료(Notion URL), 진행 중 → `needs_review`(남은 이견), 발행 확인 대기, 같은 요청자의 키 재사용 시 409(작업 ID 없음), 새 키 접수 시 202와 새 작업 ID, 없는 작업 조회 시 404 재현 |
 | F5. 화면 방향 결정 | A·B·C 안과 권장안(인사이트 노트·Refero 레퍼런스, 게슈탈트 행, 미리보기) | kssk3가 하나를 고름. **고르기 전에는 화면 코드를 쓰지 않음** |
 | F6. 화면 구현 | 제출 폼, 상태 조회(폴링), 라운드별 평가·이견, Notion 링크 | 모의 서버로 E2E(Playwright) 통과, 폰 390px·데스크톱 1440px 실측 스크린샷 |
 | F7. 서버 연결 | 서버 모의 실행기에 연결 | 같은 요청에 대해 서버 응답이 F3 검사를 통과(실제 모델·Notion·Drive 호출 없음) |

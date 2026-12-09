@@ -10,7 +10,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "mock": "node mock/server.ts"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

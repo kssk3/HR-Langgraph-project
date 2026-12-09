@@ -23,6 +23,8 @@ function authenticate(header) {
 
 const httpFixture = await loadFixture(process.env.HR_HTTP_FIXTURE);
 const graphFixture = await loadFixture(process.env.HR_RUNNER_FIXTURE);
+const reconciliationFixture = graphFixture ?? await loadFixture(
+  new URL('../../../docs/contracts/graph-runner.v1.json', import.meta.url));
 const cases = httpFixture?.post.examples;
 const duplicateIntake = {
   httpStatus: 409,
@@ -191,6 +193,114 @@ test('persists before 202 and retrieves the same queued and completed thread', a
 
 function withThread(example, threadId) {
   return { ...example, body: { ...example.body, thread_id: threadId } };
+}
+
+const reconciledState = reconciliationFixture.snapshots['completed-with-new-evidence'].state;
+const { techReview, hrReview, peerRounds, conflictReasons, reconciliationAttempts } = reconciledState;
+const reconciledHistory = { techReview, hrReview, peerRounds, conflictReasons, reconciliationAttempts };
+
+async function submitRunnerResult(runScreening) {
+  const cards = syntheticCards();
+  const server = buildApp({ pool, authenticate, runScreening, cardPublisher: cards });
+  let threadId;
+  try {
+    const base = await server.listen({ host: '127.0.0.1', port: 0 });
+    const accepted = await send(postPath, { base, payload: { ...sample, idempotency_key: randomUUID() } });
+    assert.equal(accepted.httpStatus, 202);
+    threadId = accepted.body.thread_id;
+    assert.ok(threadId);
+  } finally {
+    await server.close(); // Wait for the accepted job to finish before reading through the other server.
+  }
+  assert.deepEqual(cards.queries, []);
+  assert.deepEqual(cards.creates, []);
+  return threadId;
+}
+
+// A completed reconciliation retains its exact evidence and review history on the same thread.
+for (const [name, completedResult] of [
+  ['with contract evidence', async () => reconciledState],
+  ['with document-page evidence', async job => ({ ...await runSyntheticScreening(job), ...reconciledHistory })],
+]) {
+  test(`stores and returns a completed reconciliation ${name}`, async () => {
+    let expected;
+    const threadId = await submitRunnerResult(async job => {
+      expected = await completedResult(job);
+      return expected;
+    });
+    const result = await send(dossierPath(threadId));
+    assert.equal(result.httpStatus, 200);
+    assert.equal(result.body.thread_id, threadId);
+    assert.equal(result.body.status, 'completed');
+    assert.equal(result.body.isConsensus, true);
+    assert.equal(result.body.reconciliationAttempts, 1);
+    assert.equal(result.body.peerRounds.length, 2);
+    for (const [field, value] of Object.entries(expected)) {
+      assert.deepEqual(result.body[field], value, field);
+    }
+    assert.deepEqual(result.body.publication,
+      { status: 'not_requested', key: null, pageId: null, url: null, error: null });
+    const stored = await observer.query('SELECT completed_result FROM screening_jobs WHERE thread_id = $1', [threadId]);
+    assert.deepEqual(stored.rows, [{ completed_result: expected }]);
+  });
+}
+
+// Legacy JSON predates the review history fields and must still produce the same completed response.
+test('retrieves a legacy stored completion without review history', async () => {
+  const threadId = randomUUID();
+  const evidenceIds = ['legacy-evidence'];
+  const legacy = {
+    resumeFacts: [{
+      id: evidenceIds[0], kind: 'document_claim', statement: 'Legacy synthetic evidence.',
+      source: { documentId: 'legacy-resume', page: 1 },
+    }],
+    isConsensus: true,
+    finalDecision: { code: 'advance_to_interview', version: 'legacy-decision', evidenceIds },
+    interviewQuestions: [
+      { text: 'Which API did you implement?', evidenceIds },
+      { text: 'How did you test it?', evidenceIds },
+      { text: 'How did you verify the result?', evidenceIds },
+    ],
+  };
+  await observer.query(
+    `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role, completed_result)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [threadId, authenticate(ownerHeader), randomUUID(), sample.drive_file_id, sample.role, JSON.stringify(legacy)]);
+  assert.deepEqual(await send(dossierPath(threadId)), {
+    httpStatus: 200,
+    body: {
+      thread_id: threadId,
+      status: 'completed',
+      ...legacy,
+      techReview: null,
+      hrReview: null,
+      peerRounds: [],
+      conflictReasons: [],
+      reconciliationAttempts: 0,
+      publication: { status: 'not_requested', key: null, pageId: null, url: null, error: null },
+      error: null,
+    },
+  });
+});
+
+// Invalid sources and supplied history stay unpersisted as completed results.
+for (const [name, mutateResult] of [
+  ['nonpositive document page', result => { result.resumeFacts[0].source.page = 0; }],
+  ['malformed recorded round', result => { result.peerRounds[0].techReview.change = 42; }],
+  ['partial review history', result => { delete result.hrReview; }],
+  ['reconciliation beyond the limit', result => { result.reconciliationAttempts = 3; }],
+]) {
+  test(`does not persist a completion with a ${name}`, async () => {
+    const runnerResult = structuredClone(reconciledState);
+    runnerResult.resumeFacts = [runnerResult.resumeFacts[0]];
+    mutateResult(runnerResult);
+    const threadId = await submitRunnerResult(async () => runnerResult);
+    const result = await send(dossierPath(threadId));
+    assert.equal(result.httpStatus, 200);
+    assert.equal(result.body.status, 'queued');
+    const stored = await observer.query('SELECT completed_result FROM screening_jobs WHERE thread_id = $1', [threadId]);
+    assert.deepEqual(stored.rows, [{ completed_result: null }]);
+  });
 }
 
 // One requester can use a request key once, including when requests arrive together.

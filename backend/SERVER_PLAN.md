@@ -43,3 +43,11 @@ The server validates requests, stores jobs, runs the supplied graph with its `th
 - Exact versions and permissions of external tools, including whether the test Notion connection can reliably locate a page by its publication key.
 
 Only local documentation and repository state were inspected during planning. All implementation checks and external service checks are pending.
+
+## Stage 2 implementation and local checks
+
+From `backend/`, run `npm ci && npm run build && npm test`. Tests start Fastify on a loopback port and run a native PostgreSQL 17 instance in a temporary directory under a non-root user. They require a supported native test platform, create their own `screening_test` database, and clean up the instance afterwards. For the shared examples, set `HR_HTTP_FIXTURE` and `HR_RUNNER_FIXTURE` to the paths of `http.v1.json` and `graph-runner.v1.json` and rerun `npm test`. The exact HTTP comparison covers the implemented provisional cases. The runner example verifies the completed state and three-question contract.
+
+To start the synthetic API against an existing separate test database, set the variables in `.env.example` and run `npm start`. The server requires a loopback `DATABASE_URL` with a database name ending in `_test`, and `HR_SYNTHETIC_TOKEN` with at least 32 hex characters. Send the token as `Authorization: Bearer <token>`. The API binds only to `127.0.0.1` and creates its test jobs table at startup.
+
+The synthetic slice uses the request body fields and error envelopes from the provisional examples. It scopes idempotency to the authenticated test identity. The sample authorization adapter, request key placement, and 403/404 distinction leave the operational decisions open. The in-process fake runner completes new jobs without publication. Processing after a process restart, checkpoints, production authorization, and real graph behavior are separate steps.

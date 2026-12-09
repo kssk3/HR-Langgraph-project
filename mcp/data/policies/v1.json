@@ -1,0 +1,13 @@
+{
+  "policyVersion": "v1",
+  "role": "backend_developer",
+  "level": "mid",
+  "currency": "KRW",
+  "period": "annual",
+  "ruleId": "synthetic-backend-mid-band-v1",
+  "band": { "min": 50000000, "max": 60000000 },
+  "levelReviewClause": {
+    "ruleId": "synthetic-level-review-v1",
+    "text": "A fictional rule permits an interview with a level review. It does not authorize a pay exception."
+  }
+}

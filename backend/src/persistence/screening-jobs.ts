@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import type { Pool } from 'pg';
+import { z } from 'zod';
+import type { CardKind, CardRef } from '../adapters/card-publisher.js';
+import {
+  cardReference, heldScreening, recordedApproval, type HeldScreening, type RecordedApproval,
+} from '../server/approval-contracts.js';
+import { completedScreening, type CompletedScreening, type IntakeRequest } from '../server/contracts.js';
+
+const savedDossier = z.object({
+  thread_id: z.uuid(),
+  owner_id: z.string(),
+  completed_result: completedScreening.nullable(),
+  held_result: heldScreening.nullable(),
+  approval_card: cardReference.nullable(),
+  approval_card_claimed: z.boolean(),
+  approval_card_payload_invalid: z.boolean(),
+  approval: recordedApproval.nullable(),
+  final_card: cardReference.nullable(),
+  final_card_claimed: z.boolean(),
+  final_card_payload_invalid: z.boolean(),
+});
+export type SavedDossier = z.infer<typeof savedDossier>;
+
+const cardDeliveryColumns = {
+  approval: {
+    page: 'approval_card', claimed: 'approval_card_claimed',
+    invalid: 'approval_card_payload_invalid', eligible: 'held_result',
+  },
+  final: {
+    page: 'final_card', claimed: 'final_card_claimed',
+    invalid: 'final_card_payload_invalid', eligible: 'approval',
+  },
+};
+
+export async function migrateScreeningJobs(pool: Pool) {
+  for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql']) {
+    const migration = new URL(`../../migrations/${name}`, import.meta.url);
+    await pool.query(await readFile(migration, 'utf8'));
+  }
+}
+
+export function screeningJobs(pool: Pool) {
+  return {
+    async accept(owner: string, input: IntakeRequest) {
+      const threadId = randomUUID();
+      const inserted = await pool.query(
+        `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (owner_id, idempotency_key) DO NOTHING
+         RETURNING thread_id`,
+        [threadId, owner, input.idempotency_key, input.drive_file_id, input.role],
+      );
+      return inserted.rowCount === 1 ? threadId : null;
+    },
+
+    async complete(threadId: string, result: CompletedScreening) {
+      await pool.query(
+        `UPDATE screening_jobs SET completed_result = $2
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL`,
+        [threadId, JSON.stringify(result)],
+      );
+    },
+
+    async hold(threadId: string, result: HeldScreening) {
+      await pool.query(
+        `UPDATE screening_jobs SET held_result = $2
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL`,
+        [threadId, JSON.stringify(result)],
+      );
+    },
+
+    async approve(threadId: string, approval: RecordedApproval) {
+      try {
+        const result = await pool.query(
+          `UPDATE screening_jobs SET approval = $2::jsonb
+           WHERE thread_id = $1 AND held_result IS NOT NULL AND approval_card IS NOT NULL
+             AND (approval IS NULL OR approval = $2::jsonb)`,
+          [threadId, JSON.stringify(approval)],
+        );
+        return result.rowCount === 1;
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === '23505' &&
+            'constraint' in error && error.constraint === 'screening_jobs_unique_approval_event') return false;
+        throw error;
+      }
+    },
+
+    async claimCard(threadId: string, kind: CardKind) {
+      const { page, claimed, invalid, eligible } = cardDeliveryColumns[kind];
+      const result = await pool.query(
+        `UPDATE screening_jobs SET ${claimed} = true, ${invalid} = false
+         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND NOT ${claimed} AND ${page} IS NULL`,
+        [threadId],
+      );
+      return result.rowCount === 1;
+    },
+
+    async recordInvalidCardPayload(threadId: string, kind: CardKind) {
+      const { page, claimed, invalid, eligible } = cardDeliveryColumns[kind];
+      await pool.query(
+        `UPDATE screening_jobs SET ${invalid} = true
+         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND NOT ${claimed} AND ${page} IS NULL`,
+        [threadId],
+      );
+    },
+
+    async confirmCard(threadId: string, kind: CardKind, card: CardRef) {
+      const { page, invalid, eligible } = cardDeliveryColumns[kind];
+      await pool.query(
+        `UPDATE screening_jobs SET ${page} = $2, ${invalid} = false
+         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND ${page} IS NULL`,
+        [threadId, JSON.stringify(card)],
+      );
+    },
+
+    async find(threadId: string) {
+      if (!z.uuid().safeParse(threadId).success) return undefined;
+      const found = await pool.query(
+        `SELECT thread_id, owner_id, completed_result, held_result,
+                approval_card, approval_card_claimed, approval_card_payload_invalid,
+                approval, final_card, final_card_claimed, final_card_payload_invalid
+         FROM screening_jobs WHERE thread_id = $1`,
+        [threadId],
+      );
+      return found.rows.length === 0 ? undefined : savedDossier.parse(found.rows[0]);
+    },
+  };
+}

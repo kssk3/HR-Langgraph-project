@@ -1,0 +1,117 @@
+{
+  "fixtureVersion": "1.0.0",
+  "fixtureStatus": "provisional_example",
+  "synthetic": true,
+  "tool": "check_compensation_band",
+  "activePolicyVersion": "v2",
+  "examples": {
+    "upper-bound": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "amount": 60000000,
+        "policyVersion": "v1"
+      },
+      "output": {
+        "result": "within_band",
+        "band": {
+          "min": 50000000,
+          "max": 60000000
+        },
+        "ruleId": "synthetic-backend-mid-band-v1",
+        "policyVersion": "v1"
+      }
+    },
+    "above-band-01": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "amount": 62000000,
+        "policyVersion": "v1"
+      },
+      "output": {
+        "result": "above_band",
+        "band": {
+          "min": 50000000,
+          "max": 60000000
+        },
+        "ruleId": "synthetic-backend-mid-band-v1",
+        "policyVersion": "v1"
+      }
+    },
+    "below-band": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "amount": 49000000,
+        "policyVersion": "v1"
+      },
+      "output": {
+        "result": "below_band",
+        "band": {
+          "min": 50000000,
+          "max": 60000000
+        },
+        "ruleId": "synthetic-backend-mid-band-v1",
+        "policyVersion": "v1"
+      }
+    },
+    "amount-missing": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "policyVersion": "v1"
+      },
+      "output": {
+        "result": "unknown",
+        "band": {
+          "min": 50000000,
+          "max": 60000000
+        },
+        "ruleId": "synthetic-backend-mid-band-v1",
+        "policyVersion": "v1",
+        "reason": "amount_missing"
+      }
+    },
+    "policy-unavailable": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "amount": 62000000,
+        "policyVersion": "synthetic-missing-version"
+      },
+      "output": {
+        "result": "unknown",
+        "reason": "policy_unavailable"
+      }
+    },
+    "unpinned-current-policy": {
+      "input": {
+        "role": "backend_developer",
+        "level": "mid",
+        "currency": "KRW",
+        "period": "annual",
+        "amount": 62000000
+      },
+      "output": {
+        "result": "within_band",
+        "band": {
+          "min": 50000000,
+          "max": 65000000
+        },
+        "ruleId": "synthetic-backend-mid-band-v2",
+        "policyVersion": "v2"
+      }
+    }
+  }
+}

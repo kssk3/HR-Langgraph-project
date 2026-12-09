@@ -1,0 +1,1151 @@
+{
+  "fixtureVersion": "1.0.0",
+  "fixtureStatus": "provisional_example",
+  "synthetic": true,
+  "caseId": "above-band-01",
+  "post": {
+    "method": "POST",
+    "path": "/v1/candidate/screen",
+    "examples": {
+      "accept": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-01",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 202,
+          "body": {
+            "thread_id": "thread-synthetic-above-band-01"
+          }
+        },
+        "requesterId": "synthetic-requester-01"
+      },
+      "replay": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-01",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 409,
+          "body": {
+            "error": {
+              "code": "idempotency_conflict",
+              "message": "이미 사용한 요청 키입니다."
+            }
+          }
+        },
+        "requesterId": "synthetic-requester-01"
+      },
+      "key-conflict": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-02",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 409,
+          "body": {
+            "error": {
+              "code": "idempotency_conflict",
+              "message": "이미 사용한 요청 키입니다."
+            }
+          }
+        },
+        "requesterId": "synthetic-requester-01"
+      },
+      "same-file-role-new-key": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-01",
+          "role": "backend_developer",
+          "idempotency_key": "demo-02"
+        },
+        "response": {
+          "httpStatus": 202,
+          "body": {
+            "thread_id": "thread-synthetic-new-key-02"
+          }
+        },
+        "requesterId": "synthetic-requester-01"
+      },
+      "same-key-different-requester": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-01",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 202,
+          "body": {
+            "thread_id": "thread-synthetic-other-requester-03"
+          }
+        },
+        "requesterId": "synthetic-requester-02"
+      },
+      "invalid-request": {
+        "request": {
+          "drive_file_id": "",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request",
+              "message": "A Drive file ID is required."
+            }
+          }
+        }
+      },
+      "intake-unavailable": {
+        "request": {
+          "drive_file_id": "synthetic-drive-resume-01",
+          "role": "backend_developer",
+          "idempotency_key": "demo-01"
+        },
+        "response": {
+          "httpStatus": 503,
+          "body": {
+            "error": {
+              "code": "intake_unavailable",
+              "message": "The job was not confirmed as stored."
+            }
+          }
+        }
+      }
+    }
+  },
+  "get": {
+    "method": "GET",
+    "pathTemplate": "/v1/candidate/{thread_id}/dossier",
+    "examples": {
+      "queued": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "queued",
+          "resumeFacts": [],
+          "techReview": null,
+          "hrReview": null,
+          "peerRounds": [],
+          "conflictReasons": [],
+          "reconciliationAttempts": 0,
+          "isConsensus": null,
+          "finalDecision": null,
+          "interviewQuestions": [],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null
+        }
+      },
+      "processing": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "processing",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "hold_for_compensation",
+            "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+            "evidenceIds": [
+              "evidence-pay",
+              "evidence-band"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": false,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band"
+              ]
+            }
+          ],
+          "reconciliationAttempts": 0,
+          "isConsensus": false,
+          "finalDecision": null,
+          "interviewQuestions": [],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null
+        }
+      },
+      "held": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "needs_review",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "hold_for_compensation",
+            "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+            "evidenceIds": [
+              "evidence-pay",
+              "evidence-band"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": false,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band"
+              ]
+            }
+          ],
+          "reconciliationAttempts": 2,
+          "isConsensus": false,
+          "finalDecision": null,
+          "interviewQuestions": [],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null,
+          "adminReview": {
+            "status": "pending_approval",
+            "requestKey": "thread-synthetic-above-band-01:admin-review:v1",
+            "conflictId": "compensation-exception-01",
+            "reason": "재심의 두 번 뒤에도 희망 연봉 상한 초과 건의 직급 협의 가능 여부가 확인되지 않았습니다.",
+            "checks": [
+              {
+                "id": "check-level-review-permission",
+                "question": "고정된 v1 규칙으로 이 지원 건의 직급 협의를 진행할 수 있는지 확인해 주세요.",
+                "evidenceIds": [
+                  "evidence-band",
+                  "evidence-pay"
+                ]
+              },
+              {
+                "id": "check-interview-conditions",
+                "question": "기술 요건을 충족한 지원자의 면접 진행 조건과 보상 예외 승인 여부를 각각 결정해 주세요.",
+                "evidenceIds": [
+                  "evidence-technical",
+                  "evidence-band"
+                ]
+              }
+            ],
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-pay",
+              "evidence-band"
+            ],
+            "card": {
+              "status": "published",
+              "pageId": "synthetic-approval-card-01",
+              "url": "https://notion.example/synthetic-approval-card-01"
+            },
+            "approval": null
+          }
+        }
+      },
+      "admin-approved-published": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "completed",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "hold_for_compensation",
+            "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+            "evidenceIds": [
+              "evidence-pay",
+              "evidence-band"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": false,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band"
+              ]
+            }
+          ],
+          "reconciliationAttempts": 2,
+          "isConsensus": false,
+          "finalDecision": {
+            "code": "advance_with_admin_approval",
+            "version": "synthetic-admin-decision-v1",
+            "reason": "관리자가 보상 예외를 승인하지 않은 상태로 면접 진행을 명시적으로 승인했습니다.",
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-pay",
+              "evidence-band"
+            ]
+          },
+          "interviewQuestions": [
+            {
+              "text": "반복 요청이 들어올 때 작업이 두 번 만들어지지 않는지 어떻게 검증했나요?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "재시도 동작을 테스트할 때 어떤 실패 상태를 재현했나요?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "직급 검토에서 확인할 백엔드 업무 책임 범위는 무엇인가요?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            }
+          ],
+          "publication": {
+            "status": "published",
+            "key": "thread-synthetic-above-band-01:synthetic-admin-decision-v1",
+            "pageId": "synthetic-admin-final-card-01",
+            "url": "https://notion.example/synthetic-admin-final-card-01",
+            "error": null
+          },
+          "error": null,
+          "adminReview": {
+            "status": "approved",
+            "requestKey": "thread-synthetic-above-band-01:admin-review:v1",
+            "conflictId": "compensation-exception-01",
+            "reason": "재심의 두 번 뒤에도 희망 연봉 상한 초과 건의 직급 협의 가능 여부가 확인되지 않았습니다.",
+            "checks": [
+              {
+                "id": "check-level-review-permission",
+                "question": "고정된 v1 규칙으로 이 지원 건의 직급 협의를 진행할 수 있는지 확인해 주세요.",
+                "evidenceIds": [
+                  "evidence-band",
+                  "evidence-pay"
+                ]
+              },
+              {
+                "id": "check-interview-conditions",
+                "question": "기술 요건을 충족한 지원자의 면접 진행 조건과 보상 예외 승인 여부를 각각 결정해 주세요.",
+                "evidenceIds": [
+                  "evidence-technical",
+                  "evidence-band"
+                ]
+              }
+            ],
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-pay",
+              "evidence-band"
+            ],
+            "card": {
+              "status": "published",
+              "pageId": "synthetic-approval-card-01",
+              "url": "https://notion.example/synthetic-approval-card-01"
+            },
+            "approval": {
+              "eventId": "synthetic-approval-event-01",
+              "verifiedAdminId": "synthetic-verified-admin-01"
+            }
+          }
+        }
+      },
+      "failed": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "failed",
+          "resumeFacts": [],
+          "techReview": null,
+          "hrReview": null,
+          "peerRounds": [],
+          "conflictReasons": [],
+          "reconciliationAttempts": 0,
+          "isConsensus": null,
+          "finalDecision": null,
+          "interviewQuestions": [],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": {
+            "code": "graph_execution_failed",
+            "message": "Synthetic graph execution failed."
+          }
+        }
+      },
+      "publication-pending": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "completed",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            },
+            {
+              "id": "evidence-level-review",
+              "kind": "policy_clause",
+              "statement": "This fictional clause permits an interview with a level review and does not authorize a pay exception.",
+              "source": {
+                "ruleId": "synthetic-level-review-v1",
+                "policyVersion": "v1",
+                "section": "Level review"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "advance_with_level_review",
+            "reason": "The v1 clause permits an interview while the level review is pending.",
+            "evidenceIds": [
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            },
+            {
+              "roundId": "peer-1",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The technical recommendation stands with the level-review condition from policy v1.",
+                "evidenceIds": [
+                  "evidence-technical",
+                  "evidence-level-review"
+                ],
+                "change": "qualified"
+              },
+              "hrReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The v1 clause permits an interview while the level review is pending.",
+                "evidenceIds": [
+                  "evidence-band",
+                  "evidence-level-review"
+                ],
+                "change": "revised"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": true,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band",
+                "evidence-level-review"
+              ],
+              "resolution": "Both reviewers agree to an interview with level review. The pay exception remains unapproved."
+            }
+          ],
+          "reconciliationAttempts": 1,
+          "isConsensus": true,
+          "finalDecision": {
+            "code": "advance_with_level_review",
+            "version": "synthetic-decision-v1",
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "interviewQuestions": [
+            {
+              "text": "How did you make repeated task requests safe?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "Which restart or retry failure did you test, and how did you observe it?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "What scope of responsibility should the level review verify?",
+              "evidenceIds": [
+                "evidence-level-review"
+              ]
+            }
+          ],
+          "publication": {
+            "status": "pending_confirmation",
+            "key": "thread-synthetic-above-band-01:synthetic-decision-v1",
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null
+        }
+      },
+      "published": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "completed",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            },
+            {
+              "id": "evidence-level-review",
+              "kind": "policy_clause",
+              "statement": "This fictional clause permits an interview with a level review and does not authorize a pay exception.",
+              "source": {
+                "ruleId": "synthetic-level-review-v1",
+                "policyVersion": "v1",
+                "section": "Level review"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "advance_with_level_review",
+            "reason": "The v1 clause permits an interview while the level review is pending.",
+            "evidenceIds": [
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            },
+            {
+              "roundId": "peer-1",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The technical recommendation stands with the level-review condition from policy v1.",
+                "evidenceIds": [
+                  "evidence-technical",
+                  "evidence-level-review"
+                ],
+                "change": "qualified"
+              },
+              "hrReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The v1 clause permits an interview while the level review is pending.",
+                "evidenceIds": [
+                  "evidence-band",
+                  "evidence-level-review"
+                ],
+                "change": "revised"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": true,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band",
+                "evidence-level-review"
+              ],
+              "resolution": "Both reviewers agree to an interview with level review. The pay exception remains unapproved."
+            }
+          ],
+          "reconciliationAttempts": 1,
+          "isConsensus": true,
+          "finalDecision": {
+            "code": "advance_with_level_review",
+            "version": "synthetic-decision-v1",
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "interviewQuestions": [
+            {
+              "text": "How did you make repeated task requests safe?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "Which restart or retry failure did you test, and how did you observe it?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "What scope of responsibility should the level review verify?",
+              "evidenceIds": [
+                "evidence-level-review"
+              ]
+            }
+          ],
+          "publication": {
+            "status": "published",
+            "key": "thread-synthetic-above-band-01:synthetic-decision-v1",
+            "pageId": "synthetic-page-01",
+            "url": "https://notion.example/synthetic-page-01",
+            "error": null
+          },
+          "error": null
+        }
+      },
+      "publication-failed": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "completed",
+          "resumeFacts": [
+            {
+              "id": "evidence-resume-claim",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            },
+            {
+              "id": "evidence-technical",
+              "kind": "verified_fact",
+              "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+              "source": {
+                "documentId": "synthetic-portfolio-01",
+                "section": "Task API / Test evidence"
+              }
+            },
+            {
+              "id": "evidence-pay",
+              "kind": "document_claim",
+              "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 2
+              }
+            },
+            {
+              "id": "evidence-band",
+              "kind": "policy_result",
+              "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+              "source": {
+                "ruleId": "synthetic-backend-mid-band-v1",
+                "policyVersion": "v1"
+              }
+            },
+            {
+              "id": "evidence-level-review",
+              "kind": "policy_clause",
+              "statement": "This fictional clause permits an interview with a level review and does not authorize a pay exception.",
+              "source": {
+                "ruleId": "synthetic-level-review-v1",
+                "policyVersion": "v1",
+                "section": "Level review"
+              }
+            }
+          ],
+          "techReview": {
+            "recommendation": "advance_to_interview",
+            "reason": "The portfolio supports the synthetic role's backend requirement.",
+            "evidenceIds": [
+              "evidence-technical"
+            ]
+          },
+          "hrReview": {
+            "recommendation": "advance_with_level_review",
+            "reason": "The v1 clause permits an interview while the level review is pending.",
+            "evidenceIds": [
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "peerRounds": [
+            {
+              "roundId": "peer-0",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_to_interview",
+                "reason": "The portfolio supports the synthetic role's backend requirement.",
+                "evidenceIds": [
+                  "evidence-technical"
+                ],
+                "change": "retained"
+              },
+              "hrReview": {
+                "recommendation": "hold_for_compensation",
+                "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+                "evidenceIds": [
+                  "evidence-pay",
+                  "evidence-band"
+                ],
+                "change": "retained"
+              }
+            },
+            {
+              "roundId": "peer-1",
+              "conflictId": "compensation-exception-01",
+              "techReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The technical recommendation stands with the level-review condition from policy v1.",
+                "evidenceIds": [
+                  "evidence-technical",
+                  "evidence-level-review"
+                ],
+                "change": "qualified"
+              },
+              "hrReview": {
+                "recommendation": "advance_with_level_review",
+                "reason": "The v1 clause permits an interview while the level review is pending.",
+                "evidenceIds": [
+                  "evidence-band",
+                  "evidence-level-review"
+                ],
+                "change": "revised"
+              }
+            }
+          ],
+          "conflictReasons": [
+            {
+              "id": "compensation-exception-01",
+              "reason": "Verify whether a level review may proceed under the pinned policy.",
+              "resolved": true,
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-pay",
+                "evidence-band",
+                "evidence-level-review"
+              ],
+              "resolution": "Both reviewers agree to an interview with level review. The pay exception remains unapproved."
+            }
+          ],
+          "reconciliationAttempts": 1,
+          "isConsensus": true,
+          "finalDecision": {
+            "code": "advance_with_level_review",
+            "version": "synthetic-decision-v1",
+            "evidenceIds": [
+              "evidence-technical",
+              "evidence-band",
+              "evidence-level-review"
+            ]
+          },
+          "interviewQuestions": [
+            {
+              "text": "How did you make repeated task requests safe?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "Which restart or retry failure did you test, and how did you observe it?",
+              "evidenceIds": [
+                "evidence-technical"
+              ]
+            },
+            {
+              "text": "What scope of responsibility should the level review verify?",
+              "evidenceIds": [
+                "evidence-level-review"
+              ]
+            }
+          ],
+          "publication": {
+            "status": "failed",
+            "key": "thread-synthetic-above-band-01:synthetic-decision-v1",
+            "pageId": null,
+            "url": null,
+            "error": {
+              "code": "publication_failed"
+            }
+          },
+          "error": null
+        }
+      },
+      "forbidden": {
+        "httpStatus": 403,
+        "body": {
+          "error": {
+            "code": "dossier_forbidden",
+            "message": "이 심사 결과를 조회할 권한이 없습니다."
+          }
+        }
+      },
+      "not-found": {
+        "httpStatus": 404,
+        "body": {
+          "error": {
+            "code": "dossier_not_found",
+            "message": "The dossier was not found."
+          }
+        }
+      }
+    },
+    "negativeClientExample": {
+      "response": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "synthetic_future_status",
+          "resumeFacts": [],
+          "techReview": null,
+          "hrReview": null,
+          "peerRounds": [],
+          "conflictReasons": [],
+          "reconciliationAttempts": 0,
+          "isConsensus": null,
+          "finalDecision": null,
+          "interviewQuestions": [],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null
+        }
+      },
+      "expectedBehavior": "Report an unsupported status and do not substitute a known state."
+    }
+  },
+  "decisionRevision": 195
+}

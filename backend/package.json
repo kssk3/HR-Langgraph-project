@@ -10,6 +10,8 @@
     "test": "npm run build && node --test test/server/*.test.mjs"
   },
   "dependencies": {
+    "@langchain/core": "^1.5.3",
+    "@langchain/langgraph": "^1.7.7",
     "fastify": "^5",
     "pg": "^8",
     "zod": "^4"

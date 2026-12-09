@@ -61,7 +61,7 @@ const POLICY = { intervalMs: 1000, maxDelayMs: 8000, maxPolls: 50 };
 
 test('every GET example in the contract is covered by these tests', () => {
   assert.deepEqual(Object.keys(http.get.examples).sort(), [
-    'admin-approved-published', 'failed', 'forbidden', 'held', 'not-found', 'processing',
+    'admin-approved-published', 'completed-not-requested', 'failed', 'forbidden', 'held', 'not-found', 'processing',
     'publication-failed', 'publication-pending', 'published', 'queued',
   ]);
 });
@@ -202,6 +202,32 @@ test('links are only made from http(s) addresses', async () => {
   assert.doesNotMatch(renderApp(track(bad)), /javascript:/);
 });
 
+test('completed-not-requested: the conclusion stands, no publication was requested, polling stops at once', async () => {
+  const d = await dossier('completed-not-requested');
+  assert.equal(d.status, 'completed');
+  assert.equal(d.publication.status, 'not_requested');
+  assert.equal(isTerminal(d), true);
+  assert.deepEqual(nextPoll({ ok: true, data: d }, { polls: 1, failures: 0 }, POLICY), { action: 'stop', reason: 'terminal' });
+  assert.deepEqual(stepsOf(d).map((s) => s.state), ['done', 'done', 'done', 'done']);
+  assert.equal(stepsOf(d)[3]?.note, '발행 요청 없음');
+  const v = verdictOf(track(d));
+  assert.equal(v.phase.text, '발행 요청 없음');
+  assert.equal(v.sentence, '결론은 ‘면접 진행’이며 Notion 발행은 요청하지 않았습니다.');
+  assert.doesNotMatch(v.sentence, /준비/);
+  assert.equal(primaryActionOf(track(d)), null);
+  const html = renderApp(track(d));
+  assert.match(html, /Notion 발행을 요청하지 않아 결과 링크가 없습니다/);
+  assert.doesNotMatch(html, /결과 주소 형식이 올바르지 않아|발행을 준비하는 중|btn-primary/);
+});
+
+test('held keeps polling and publication-pending keeps checking even though neither is published', async () => {
+  for (const name of ['held', 'publication-pending']) {
+    const d = await dossier(name);
+    assert.equal(isTerminal(d), false, name);
+    assert.equal(nextPoll({ ok: true, data: d }, { polls: 1, failures: 0 }, POLICY).action, 'poll', name);
+  }
+});
+
 test('unknown codes are shown as they are, known ones in Korean', () => {
   assert.equal(recLabel('advance_to_interview'), '면접 진행');
   assert.equal(recLabel('brand_new_code'), 'brand_new_code');
@@ -212,7 +238,7 @@ test('unknown codes are shown as they are, known ones in Korean', () => {
 });
 
 test('rendered screen: verdict comes before the steps, at most one primary button, text is escaped', async () => {
-  for (const name of ['queued', 'processing', 'held', 'admin-approved-published', 'publication-pending', 'published', 'publication-failed', 'failed']) {
+  for (const name of ['queued', 'processing', 'held', 'admin-approved-published', 'completed-not-requested', 'publication-pending', 'published', 'publication-failed', 'failed']) {
     const d = await dossier(name);
     const html = renderApp(track(d));
     const primaries = html.match(/btn-primary/g) ?? [];

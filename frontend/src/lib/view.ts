@@ -143,6 +143,9 @@ function stepParts(step: StepView, d: Dossier, primary: Action | null): StepPart
         const key = pub.key ? `<p class="muted">같은 발행 키로 한 번만 만듭니다 · <span class="mono">${esc(pub.key)}</span></p>` : '';
         return { panel: live(text) + key };
       }
+      if (step.state === 'done' && pub.status === 'not_requested') {
+        return { panel: '<p class="muted">이 심사는 Notion 발행을 요청하지 않아 결과 링크가 없습니다.</p>' };
+      }
       if (step.state === 'done') {
         return {
           panel:

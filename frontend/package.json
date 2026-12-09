@@ -11,10 +11,12 @@
     "preview": "astro preview",
     "check": "astro check",
     "test": "node --test \"test/**/*.test.ts\"",
-    "mock": "node mock/server.ts"
+    "mock": "node mock/server.ts",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@playwright/test": "^1.65.2",
     "astro": "^7.4.14",
     "typescript": "^6.0.3"
   }

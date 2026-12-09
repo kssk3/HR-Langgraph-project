@@ -7,6 +7,10 @@
   "exclude": [
     "dist",
     "test",
-    "mock/server.ts"
+    "mock/server.ts",
+    "e2e",
+    "playwright.config.ts",
+    "test-results",
+    "playwright-report"
   ]
 }

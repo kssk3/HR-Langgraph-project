@@ -1,15 +1,36 @@
 ---
-// 실행 환경 확인용 자리표시 페이지. 화면 설계는 frontend/PLAN.md F5(방향 선택) 이후에 작성한다.
-const apiBase = import.meta.env.PUBLIC_API_BASE_URL ?? "(unset)";
+// F6 화면: 시안 A(한 건을 단계로 따라가기) + 단계 위 결론 한 문장. kssk3 선택(F5).
+// 실제 화면은 브라우저에서 src/lib/app.ts가 그린다. 자바스크립트가 꺼져 있으면 아래 안내만 보인다.
+import '../styles/app.css';
 ---
 <!doctype html>
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>HR Screening</title>
+    <title>이력서 심사</title>
   </head>
   <body>
-    <p>frontend scaffold · API: {apiBase}</p>
+    <main data-app>
+      <noscript><p>이 화면은 자바스크립트가 있어야 동작합니다.</p></noscript>
+    </main>
+    <script>
+      import { startApp } from '../lib/app.ts';
+
+      const root = document.querySelector<HTMLElement>('[data-app]');
+      const configured = import.meta.env.PUBLIC_API_BASE_URL;
+      const interval = Number(import.meta.env.PUBLIC_POLL_MS);
+      if (root) {
+        startApp({
+          root,
+          baseUrl: configured && configured.length > 0 ? configured : location.origin,
+          policy: {
+            intervalMs: Number.isFinite(interval) && interval >= 100 ? interval : 2000,
+            maxDelayMs: 15000,
+            maxPolls: 150,
+          },
+        });
+      }
+    </script>
   </body>
 </html>

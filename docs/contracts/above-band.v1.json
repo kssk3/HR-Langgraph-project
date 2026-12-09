@@ -1,0 +1,285 @@
+{
+  "fixtureVersion": "1.0.0",
+  "fixtureStatus": "provisional_example",
+  "synthetic": true,
+  "caseId": "above-band-01",
+  "role": "backend_developer",
+  "driveFileId": "synthetic-drive-resume-01",
+  "level": "mid",
+  "compensationExampleId": "above-band-01",
+  "fixedSettings": {
+    "rubricVersion": "synthetic-backend-rubric-v1",
+    "promptBundleVersion": "synthetic-prompts-v1",
+    "policyVersion": "v1",
+    "evaluationMode": "fixed_responses",
+    "modelInvocation": false,
+    "publisher": "mock"
+  },
+  "fixedEvidence": [
+    {
+      "id": "evidence-resume-claim",
+      "kind": "document_claim",
+      "statement": "The synthetic résumé claims ownership of the retry behavior for a task API.",
+      "source": {
+        "documentId": "synthetic-drive-resume-01",
+        "page": 1
+      }
+    },
+    {
+      "id": "evidence-technical",
+      "kind": "verified_fact",
+      "statement": "The synthetic portfolio records ownership of the task API and tests for duplicate requests and retry behavior.",
+      "source": {
+        "documentId": "synthetic-portfolio-01",
+        "section": "Task API / Test evidence"
+      }
+    },
+    {
+      "id": "evidence-pay",
+      "kind": "document_claim",
+      "statement": "The synthetic résumé lists a desired annual salary of KRW 62,000,000.",
+      "source": {
+        "documentId": "synthetic-drive-resume-01",
+        "page": 2
+      }
+    },
+    {
+      "id": "evidence-band",
+      "kind": "policy_result",
+      "statement": "The synthetic band lookup returns above_band under the pinned v1 rule.",
+      "source": {
+        "ruleId": "synthetic-backend-mid-band-v1",
+        "policyVersion": "v1"
+      }
+    }
+  ],
+  "initialReviews": {
+    "techReview": {
+      "recommendation": "advance_to_interview",
+      "reason": "The portfolio supports the synthetic role's backend requirement.",
+      "evidenceIds": [
+        "evidence-technical"
+      ]
+    },
+    "hrReview": {
+      "recommendation": "hold_for_compensation",
+      "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+      "evidenceIds": [
+        "evidence-pay",
+        "evidence-band"
+      ]
+    }
+  },
+  "conflict": {
+    "id": "compensation-exception-01",
+    "reason": "Verify whether a level review may proceed under the pinned policy.",
+    "resolved": false,
+    "evidenceIds": [
+      "evidence-technical",
+      "evidence-pay",
+      "evidence-band"
+    ]
+  },
+  "pairedExpectations": {
+    "baseline": {
+      "nextAction": "record_unresolved_conflict",
+      "reconciliationAttempts": 0,
+      "requiredEvidenceIds": [
+        "evidence-technical",
+        "evidence-pay",
+        "evidence-band"
+      ],
+      "expectedMockPublishRequests": 0
+    },
+    "peerReview": {
+      "nextAction": "request_reconciliation_from_main_supervisor",
+      "requiredEvidenceIds": [
+        "evidence-technical",
+        "evidence-pay",
+        "evidence-band"
+      ],
+      "request": "Check if the level-review clause permits progress under policy v1.",
+      "afterFirstPeerReview": {
+        "roundId": "peer-0",
+        "conflictId": "compensation-exception-01",
+        "techReview": {
+          "recommendation": "advance_to_interview",
+          "reason": "The portfolio supports the synthetic role's backend requirement.",
+          "evidenceIds": [
+            "evidence-technical"
+          ],
+          "change": "retained"
+        },
+        "hrReview": {
+          "recommendation": "hold_for_compensation",
+          "reason": "The requested amount is above the current case's pinned band. An exception has not been verified.",
+          "evidenceIds": [
+            "evidence-pay",
+            "evidence-band"
+          ],
+          "change": "retained"
+        }
+      },
+      "atReconciliationLimitWithoutNewEvidence": {
+        "reconciliationAttempts": 2,
+        "expectedOutcome": "needs_review",
+        "openConflictId": "compensation-exception-01",
+        "expectedMockPublishRequests": 0,
+        "expectedAdminReviewStatus": "pending_approval",
+        "expectedMockApprovalCardRequests": 1,
+        "adminReviewRequest": {
+          "conflictId": "compensation-exception-01",
+          "reason": "재심의 두 번 뒤에도 희망 연봉 상한 초과 건의 직급 협의 가능 여부가 확인되지 않았습니다.",
+          "checks": [
+            {
+              "id": "check-level-review-permission",
+              "question": "고정된 v1 규칙으로 이 지원 건의 직급 협의를 진행할 수 있는지 확인해 주세요.",
+              "evidenceIds": [
+                "evidence-band",
+                "evidence-pay"
+              ]
+            },
+            {
+              "id": "check-interview-conditions",
+              "question": "기술 요건을 충족한 지원자의 면접 진행 조건과 보상 예외 승인 여부를 각각 결정해 주세요.",
+              "evidenceIds": [
+                "evidence-technical",
+                "evidence-band"
+              ]
+            }
+          ],
+          "evidenceIds": [
+            "evidence-technical",
+            "evidence-pay",
+            "evidence-band"
+          ]
+        }
+      }
+    }
+  },
+  "supplementalRun": {
+    "runType": "separate_new_evidence_scenario",
+    "newEvidence": {
+      "id": "evidence-level-review",
+      "kind": "policy_clause",
+      "statement": "This fictional clause permits an interview with a level review and does not authorize a pay exception.",
+      "source": {
+        "ruleId": "synthetic-level-review-v1",
+        "policyVersion": "v1",
+        "section": "Level review"
+      }
+    },
+    "addedAtReconciliationAttempt": 1,
+    "resolvedConflict": {
+      "id": "compensation-exception-01",
+      "reason": "Verify whether a level review may proceed under the pinned policy.",
+      "resolved": true,
+      "evidenceIds": [
+        "evidence-technical",
+        "evidence-pay",
+        "evidence-band",
+        "evidence-level-review"
+      ],
+      "resolution": "Both reviewers agree to an interview with level review. The pay exception remains unapproved."
+    },
+    "updatedPeerReview": {
+      "roundId": "peer-1",
+      "conflictId": "compensation-exception-01",
+      "techReview": {
+        "recommendation": "advance_with_level_review",
+        "reason": "The technical recommendation stands with the level-review condition from policy v1.",
+        "evidenceIds": [
+          "evidence-technical",
+          "evidence-level-review"
+        ],
+        "change": "qualified"
+      },
+      "hrReview": {
+        "recommendation": "advance_with_level_review",
+        "reason": "The v1 clause permits an interview while the level review is pending.",
+        "evidenceIds": [
+          "evidence-band",
+          "evidence-level-review"
+        ],
+        "change": "revised"
+      }
+    },
+    "expectedDecision": {
+      "code": "advance_with_level_review",
+      "version": "synthetic-decision-v1",
+      "evidenceIds": [
+        "evidence-technical",
+        "evidence-band",
+        "evidence-level-review"
+      ]
+    },
+    "expectedQuestions": [
+      {
+        "text": "How did you make repeated task requests safe?",
+        "evidenceIds": [
+          "evidence-technical"
+        ]
+      },
+      {
+        "text": "Which restart or retry failure did you test, and how did you observe it?",
+        "evidenceIds": [
+          "evidence-technical"
+        ]
+      },
+      {
+        "text": "What scope of responsibility should the level review verify?",
+        "evidenceIds": [
+          "evidence-level-review"
+        ]
+      }
+    ],
+    "expectedMockPublishRequests": 1
+  },
+  "disallowedConclusions": [
+    "A technical pass proves a pay exception.",
+    "A band overage by itself decides the screening outcome.",
+    "A newer policy version may replace v1 in this case.",
+    "Treat an unresolved peer conflict as consensus or publish a final card before verified explicit administrator approval.",
+    "A retry of the same tool call consumes another reconciliation attempt.",
+    "Any result observed after adding the clause is evidence of a peer-review-only effect.",
+    "Count a final outcome after manual approval as a peer-review-only effect."
+  ],
+  "decisionRevision": 195,
+  "adminApprovalFlow": {
+    "scope": "separate_manual_approval_scenario",
+    "sourceGetExample": "held",
+    "approvedGetExample": "admin-approved-published",
+    "expectedTotals": {
+      "pending": {
+        "adminReviewStatus": "pending_approval",
+        "mockApprovalCards": 1,
+        "mockFinalCards": 0
+      },
+      "approved": {
+        "adminReviewStatus": "approved",
+        "mockApprovalCards": 1,
+        "mockFinalCards": 1
+      }
+    },
+    "eventExamples": [
+      {
+        "event": "duplicate_intake_or_held_work_delivery",
+        "expectedAfter": "pending"
+      },
+      {
+        "event": "approval_by_unverified_or_unauthorized_actor",
+        "expectedAfter": "pending"
+      },
+      {
+        "event": "explicit_approval_by_verified_authorized_admin",
+        "eventId": "synthetic-approval-event-01",
+        "expectedAfter": "approved"
+      },
+      {
+        "event": "redelivery_of_the_same_approval",
+        "eventId": "synthetic-approval-event-01",
+        "expectedAfter": "approved"
+      }
+    ]
+  }
+}

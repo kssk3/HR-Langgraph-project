@@ -89,7 +89,7 @@ export function isTransient(error: ApiError): boolean {
 // 더 물어도 바뀌지 않는 상태
 export function isTerminal(d: Dossier): boolean {
   if (d.status === 'failed') return true;
-  if (d.status === 'completed') return d.publication.status === 'published' || d.publication.status === 'failed';
+  if (d.status === 'completed') return d.publication.status !== 'pending_confirmation';
   return false;
 }
 
@@ -158,6 +158,9 @@ export function stepsOf(d: Dossier): StepView[] {
     s4.note = '발행 완료';
   } else if (pub === 'failed') {
     s4.state = 'error';
+  } else if (pub === 'not_requested') {
+    s4.state = 'done';
+    s4.note = '발행 요청 없음';
   } else {
     s4.state = 'current';
   }
@@ -171,7 +174,7 @@ const P = {
   admin: { tone: 'action', mark: '!', text: '관리자 결정 필요' },
   review: { tone: 'action', mark: '!', text: '사람 검토 필요' },
   pubWait: { tone: 'wait', mark: '◌', text: '발행 확인 중' },
-  pubPrep: { tone: 'wait', mark: '◌', text: '발행 준비 중' },
+  pubNone: { tone: 'done', mark: '✓', text: '발행 요청 없음' },
   published: { tone: 'done', mark: '✓', text: '발행 완료' },
   pubFailed: { tone: 'error', mark: '!', text: '발행 실패' },
   failed: { tone: 'error', mark: '!', text: '심사 실패' },
@@ -199,7 +202,7 @@ export function phaseOf(d: Dossier): Phase {
         case 'pending_confirmation':
           return P.pubWait;
         case 'not_requested':
-          return P.pubPrep;
+          return P.pubNone;
       }
   }
 }
@@ -265,7 +268,7 @@ export function verdictOf(screen: Screen): { phase: Phase; sentence: string } {
         case 'pending_confirmation':
           return { phase, sentence: `${who}결론은 ${rec}이며 Notion 발행을 확인하는 중입니다.` };
         case 'not_requested':
-          return { phase, sentence: `${who}결론은 ${rec}이며 Notion 발행을 준비하는 중입니다.` };
+          return { phase, sentence: `${who}결론은 ${rec}이며 Notion 발행은 요청하지 않았습니다.` };
       }
     }
   }

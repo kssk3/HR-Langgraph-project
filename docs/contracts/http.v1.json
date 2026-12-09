@@ -594,6 +594,65 @@
           }
         }
       },
+      "completed-not-requested": {
+        "httpStatus": 200,
+        "body": {
+          "thread_id": "thread-synthetic-above-band-01",
+          "status": "completed",
+          "resumeFacts": [
+            {
+              "id": "synthetic-task-api",
+              "kind": "document_claim",
+              "statement": "The synthetic example describes task API retries.",
+              "source": {
+                "documentId": "synthetic-drive-resume-01",
+                "page": 1
+              }
+            }
+          ],
+          "techReview": null,
+          "hrReview": null,
+          "peerRounds": [],
+          "conflictReasons": [],
+          "reconciliationAttempts": 0,
+          "isConsensus": true,
+          "finalDecision": {
+            "code": "advance_to_interview",
+            "version": "synthetic-decision-v1",
+            "evidenceIds": [
+              "synthetic-task-api"
+            ]
+          },
+          "interviewQuestions": [
+            {
+              "text": "Which task API did you implement?",
+              "evidenceIds": [
+                "synthetic-task-api"
+              ]
+            },
+            {
+              "text": "How did you make retries safe?",
+              "evidenceIds": [
+                "synthetic-task-api"
+              ]
+            },
+            {
+              "text": "How did you verify behavior after a failure?",
+              "evidenceIds": [
+                "synthetic-task-api"
+              ]
+            }
+          ],
+          "publication": {
+            "status": "not_requested",
+            "key": null,
+            "pageId": null,
+            "url": null,
+            "error": null
+          },
+          "error": null
+        }
+      },
       "publication-pending": {
         "httpStatus": 200,
         "body": {

@@ -28,7 +28,6 @@ export const mainSupervisor =
 export const consensus = async (s: S): Promise<U> => {
     const t = s.techReview!;
     const h = s.hrReview!;
-    const agree = t.verdict === h.verdict && t.verdict !== "hold";
     // 빈 문자열·공백뿐인 주제는 버린다. 버리지 않으면 내용 없는 이견·질문이 생긴다.
     const openTopics = [
         ...new Set(
@@ -37,6 +36,12 @@ export const consensus = async (s: S): Promise<U> => {
                 .filter((x) => x !== ""),
         ),
     ];
+    // 판정이 같아도 검토자가 열린 항목을 남겼다면 합의가 아니다.
+    // 판정 일치만으로는 그 항목이 해결됐다고 볼 수 없다.
+    const agree =
+        t.verdict === h.verdict &&
+        t.verdict !== "hold" &&
+        openTopics.length === 0;
     // 주제마다 이견을 하나씩 만든다. id를 주제로 정하면
     // 같은 주제는 덮어쓰고 다른 주제는 따로 남는다.
     const factIds = [
@@ -51,8 +56,8 @@ export const consensus = async (s: S): Promise<U> => {
         }));
 
     // 불일치 분기에서는 이전 이견을 닫지 않는다. 근거 없이 '해결됨'으로
-    // 바뀌면 안 되고, 닫는 것은 두 심사가 같은 판정에 이르렀을 때뿐이다.
-    // (질문을 3개 채우지 못해 합의로 인정하지 않는 경우도 이 판정은 일치한 것이다.)
+    // 바뀌면 안 되고, 닫는 것은 두 심사가 같은 판정에 이르고 열린 항목이 없을 때뿐이다.
+    // (질문을 3개 채우지 못해 합의로 인정하지 않는 경우도 이 조건은 충족한 것이다.)
     if (!agree) {
         return {
             isConsensus: false,
@@ -62,13 +67,12 @@ export const consensus = async (s: S): Promise<U> => {
         };
     }
 
-    // 질문 3개: 근거 팩트 먼저, 모자라면 아직 확인할 항목(미해결·해결된 이견 주제)으로 채운다.
+    // 질문 3개: 근거 팩트 먼저, 모자라면 재심의에서 해결된 이견 주제로 채운다.
+    // (합의 시점에는 열린 항목이 없으므로 이견 주제만 남는다.)
     const factQuestions = s.resumeFacts
         .slice(0, 3)
         .map((f) => `[${f.id}] ${f.text} - 구체적으로 설명해 주세요.`);
-    const topicQuestions = [
-        ...new Set([...openTopics, ...s.conflictReasons.map((c) => c.topic)]),
-    ]
+    const topicQuestions = [...new Set(s.conflictReasons.map((c) => c.topic))]
         .filter((topic) => topic !== VERDICT_TOPIC && topic !== QUESTIONS_TOPIC)
         .map((topic) => `[확인 필요] ${topic} - 구체적으로 설명해 주세요.`);
     const interviewQuestions = [...factQuestions, ...topicQuestions].slice(0, 3);

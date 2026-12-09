@@ -11,29 +11,58 @@ export const intakeRequest = z.strictObject({
 });
 export type IntakeRequest = z.infer<typeof intakeRequest>;
 
+const evidenceSource = z.union([
+  z.strictObject({ documentId: z.string(), page: z.number().int().positive(), section: z.string().optional() }),
+  z.strictObject({ documentId: z.string(), section: z.string() }),
+  z.strictObject({ ruleId: z.string(), policyVersion: z.string(), section: z.string().optional() }),
+]);
 const evidence = z.object({
   id: z.string(),
   kind: z.string(),
   statement: z.string(),
-  source: z.object({
-    documentId: z.string(),
-    page: z.number().int().positive(),
-  }),
+  source: evidenceSource,
 });
-const interviewQuestion = z.object({
-  text: z.string(),
-  evidenceIds: z.array(z.string()),
-});
-export const completedScreening = z.object({
+const evidenceIds = z.array(z.string());
+const interviewQuestion = z.object({ text: z.string(), evidenceIds });
+const review = z.object({ recommendation: z.string(), reason: z.string(), evidenceIds });
+const roundReview = review.extend({ change: z.string() });
+const completedOutcome = z.object({
   resumeFacts: z.array(evidence),
   isConsensus: z.literal(true),
-  finalDecision: z.object({
-    code: z.string(),
-    version: z.string(),
-    evidenceIds: z.array(z.string()),
-  }),
+  finalDecision: z.object({ code: z.string(), version: z.string(), evidenceIds }),
   interviewQuestions: z.tuple([interviewQuestion, interviewQuestion, interviewQuestion]),
 });
+const recordedReviewHistory = {
+  techReview: review.nullable(),
+  hrReview: review.nullable(),
+  peerRounds: z.array(z.object({
+    roundId: z.string(),
+    conflictId: z.string(),
+    techReview: roundReview,
+    hrReview: roundReview,
+  })),
+  conflictReasons: z.array(z.object({
+    id: z.string(),
+    reason: z.string(),
+    resolved: z.boolean(),
+    evidenceIds,
+    resolution: z.string().optional(),
+  })),
+  reconciliationAttempts: z.number().int().min(0).max(2),
+};
+
+// Prevent invalid or partial history from falling through to the legacy format.
+const noHistory = z.never().optional();
+export const completedScreening = z.union([
+  completedOutcome.extend(recordedReviewHistory),
+  completedOutcome.extend({
+    techReview: noHistory,
+    hrReview: noHistory,
+    peerRounds: noHistory,
+    conflictReasons: noHistory,
+    reconciliationAttempts: noHistory,
+  }),
+]);
 export type CompletedScreening = z.infer<typeof completedScreening>;
 
 export function dossier(thread_id: string, result: CompletedScreening | null) {
@@ -41,11 +70,11 @@ export function dossier(thread_id: string, result: CompletedScreening | null) {
     thread_id,
     status: result ? 'completed' : 'queued',
     resumeFacts: result?.resumeFacts ?? [],
-    techReview: null,
-    hrReview: null,
-    peerRounds: [],
-    conflictReasons: [],
-    reconciliationAttempts: 0,
+    techReview: result?.techReview ?? null,
+    hrReview: result?.hrReview ?? null,
+    peerRounds: result?.peerRounds ?? [],
+    conflictReasons: result?.conflictReasons ?? [],
+    reconciliationAttempts: result?.reconciliationAttempts ?? 0,
     isConsensus: result?.isConsensus ?? null,
     finalDecision: result?.finalDecision ?? null,
     interviewQuestions: result?.interviewQuestions ?? [],

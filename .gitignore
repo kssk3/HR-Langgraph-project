@@ -8,3 +8,6 @@ test-results/
 .env.*
 !.env.example
 .DS_Store
+
+# 개인 학습용 구현 코드 노트 (커밋하지 않음)
+*.local.md

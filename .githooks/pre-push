@@ -1,0 +1,21 @@
+#!/bin/sh
+# push 전에 원격에 아직 없는 커밋 전체를 검사하고, 비밀 값이 있으면 push를 거부한다.
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "[gitleaks] 설치되어 있지 않아 push를 막습니다. 'brew install gitleaks' 후 다시 시도하세요." >&2
+  exit 1
+fi
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue  # 브랜치 삭제
+  if [ "$remote_sha" = "$zero" ]; then
+    range="$local_sha --not --remotes"     # 새 브랜치: 원격에 없는 커밋만
+  else
+    range="$remote_sha..$local_sha"
+  fi
+  gitleaks git --log-opts="$range" --redact --no-banner --verbose || status=1
+done
+if [ "$status" -ne 0 ]; then
+  echo "[gitleaks] 비밀 값으로 보이는 내용이 있어 push를 거부했습니다." >&2
+fi
+exit $status

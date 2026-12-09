@@ -1,0 +1,31 @@
+# gitleaks 설정: 기본 규칙 전체 + 이 프로젝트에서 쓰는 서비스 키 규칙
+title = "hr-langgraph-mini-project"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "notion-integration-token"
+description = "Notion 통합 토큰"
+regex = '''\b(?:ntn_[A-Za-z0-9]{40,}|secret_[A-Za-z0-9]{43})\b'''
+keywords = ["ntn_", "secret_"]
+
+[[rules]]
+id = "langfuse-secret-key"
+description = "Langfuse 비밀 키"
+regex = '''\bsk-lf-[0-9a-fA-F-]{20,}\b'''
+keywords = ["sk-lf-"]
+
+[[rules]]
+id = "postgres-url-with-password"
+description = "비밀번호가 들어간 PostgreSQL 연결 문자열"
+regex = '''postgres(?:ql)?://[^:\s/]+:([^@\s]{4,})@'''
+secretGroup = 1
+keywords = ["postgres"]
+[[rules.allowlists]]
+description = "예시용 자리표시 비밀번호"
+regexes = ['''(?i)^(password|postgres|changeme|example|<[^>]+>|\$\{[^}]+\})$''']
+
+[[allowlists]]
+description = "예시 환경 파일과 잠금 파일"
+paths = ['''(^|/)\.env\.example$''', '''(^|/)package-lock\.json$''']

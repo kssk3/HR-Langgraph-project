@@ -1,0 +1,10 @@
+#!/bin/sh
+# 커밋 전에 스테이징된 변경에서 비밀 값을 찾으면 커밋을 거부한다.
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "[gitleaks] 설치되어 있지 않아 커밋을 막습니다. 'brew install gitleaks' 후 다시 시도하세요." >&2
+  exit 1
+fi
+gitleaks git --pre-commit --staged --redact --no-banner --verbose || {
+  echo "[gitleaks] 비밀 값으로 보이는 내용이 있어 커밋을 거부했습니다." >&2
+  exit 1
+}

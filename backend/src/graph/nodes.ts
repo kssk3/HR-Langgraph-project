@@ -1,6 +1,7 @@
 import type { Deps } from "./deps.js";
 import type { S, U } from "./state.js";
-import type { Conflict } from "./types.js";
+import { GROUNDLESS_VERDICT_TOPIC, type Conflict } from "./types.js";
+import { withRetry } from "./retry.js";
 
 export const MAX_RECHECKS = 2;
 
@@ -13,12 +14,19 @@ export const mainSupervisor =
     async (s: S): Promise<U> => {
         // 첫 진입: 기준 버전만 정하고 지나간다.
         if (s.techReview === null)
-            return { policyVersion: s.policyVersion || "v1" };
-        // 재심의 진입: 미해결 이견을 다시 확인하라 자료를 가져온다. 여기서만 횟수를 올린다ㅏ.
+            return {
+                policyVersion: s.policyVersion || "v1",
+                promptVersions:
+                    s.promptVersions ??
+                    (await withRetry(() => deps.pinPrompts())),
+            };
+        // 재심의 진입: 미해결 이견을 다시 확인할 자료를 가져온다. 여기서만 횟수를 올린다.
         const open = s.conflictReasons
             .filter((c) => !c.resolved)
             .map((c) => c.topic);
-        const newFacts = await deps.recheck(open, s.policyVersion);
+        const newFacts = await withRetry(() =>
+            deps.recheck(open, s.policyVersion),
+        );
         return {
             resumeFacts: newFacts,
             reconciliationAttempts: s.reconciliationAttempts + 1,
@@ -74,9 +82,17 @@ export const consensus = async (s: S): Promise<U> => {
         .slice(0, 3)
         .map((f) => `[${f.id}] ${f.text} - 구체적으로 설명해 주세요.`);
     const topicQuestions = [...new Set(s.conflictReasons.map((c) => c.topic))]
-        .filter((topic) => topic !== VERDICT_TOPIC && topic !== QUESTIONS_TOPIC)
+        .filter(
+            (topic) =>
+                topic !== VERDICT_TOPIC &&
+                topic !== QUESTIONS_TOPIC &&
+                topic !== GROUNDLESS_VERDICT_TOPIC,
+        )
         .map((topic) => `[확인 필요] ${topic} - 구체적으로 설명해 주세요.`);
-    const interviewQuestions = [...factQuestions, ...topicQuestions].slice(0, 3);
+    const interviewQuestions = [...factQuestions, ...topicQuestions].slice(
+        0,
+        3,
+    );
 
     const resolvedAll = s.conflictReasons.map((c) => ({
         ...c,

@@ -8,6 +8,15 @@ import {
     routeAfterConsensus,
 } from "./nodes.js";
 import { ScreeningState, type S, type U } from "./state.js";
+import { buildPeerReview } from "./subgraphs/peer.js";
+import { buildVerification } from "./subgraphs/verification.js";
+
+export type NodeObserver = (
+    step: "verification" | "peer_review",
+    run: () => Promise<U>,
+) => Promise<U>;
+
+const passThrough: NodeObserver = (_step, run) => run();
 
 export function buildGraphStep1(deps: Deps) {
     const verify = async (s: S): Promise<U> => {
@@ -24,12 +33,14 @@ export function buildGraphStep1(deps: Deps) {
             s.resumeFacts,
             s.compensation,
             s.reconciliationAttempts,
+            s.promptVersions,
         ),
         hrReview: await deps.draftReview(
             "hr",
             s.resumeFacts,
             s.compensation,
             s.reconciliationAttempts,
+            s.promptVersions,
         ),
     });
 
@@ -52,4 +63,37 @@ export function buildGraphStep1(deps: Deps) {
         .addEdge("publish", END)
         .addEdge("hold", END)
         .compile();
+}
+
+export function buildGraph(
+    deps: Deps,
+    opts = { crossReview: true },
+    observe: NodeObserver = passThrough,
+) {
+    const verification = buildVerification(deps);
+    const peerReview = buildPeerReview(deps, opts);
+
+    return new StateGraph(ScreeningState)
+        .addNode("main_supervisor", mainSupervisor(deps))
+        .addNode("verification", (s: S) =>
+            observe("verification", () => verification(s)),
+        )
+        .addNode("peer_review", (s: S) =>
+            observe("peer_review", () => peerReview(s)),
+        )
+        .addNode("consensus", consensus)
+        .addNode("publish", publish(deps))
+        .addNode("hold", hold)
+        .addEdge(START, "main_supervisor")
+        .addEdge("main_supervisor", "verification")
+        .addEdge("verification", "peer_review")
+        .addEdge("peer_review", "consensus")
+        .addConditionalEdges("consensus", routeAfterConsensus, [
+            "publish",
+            "main_supervisor",
+            "hold",
+        ])
+        .addEdge("publish", END)
+        .addEdge("hold", END);
+    // compile은 호출하는 쪽에서: buildGraph(deps).compile({ checkpointer })
 }

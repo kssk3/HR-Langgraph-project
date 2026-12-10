@@ -34,6 +34,7 @@ export function makeFakeDeps(over: Partial<Deps> = {}) {
     const published: unknown[] = [];
     const deps: Deps = {
         extractFacts: async () => candidate01Facts,
+        pinPrompts: async () => ({ tech: 1, hr: 1 }),
         checkBand: async () => ({
             result: "within_band",
             ruleId: "be-l2",

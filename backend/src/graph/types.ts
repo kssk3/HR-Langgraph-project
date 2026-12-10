@@ -41,3 +41,10 @@ export type Decision = {
     verdict: "pass" | "fail";
     reasons: { text: string; factIds: string[] }[];
 };
+
+// 근거가 하나도 남지 않은 pass/fail 판정에 붙이는 열린 항목. 이견 주제가 되지만 면접 질문으로는 쓰지 않는다.
+export const GROUNDLESS_VERDICT_TOPIC = "확인 필요: 근거 없는 판정";
+
+export type Role = "tech" | "hr";
+
+export type Pins = Record<Role, number>;

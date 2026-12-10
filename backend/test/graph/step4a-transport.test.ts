@@ -32,8 +32,9 @@ afterAll(async () => {
 });
 
 const backend = fileURLToPath(new URL("../../", import.meta.url));
+const useSource = process.env.GRAPH_TRACE_TEST_BUILT === "0";
 const tracingUrl = new URL(
-    process.env.GRAPH_TRACE_TEST_BUILT === "1"
+    !useSource
         ? "../../dist/graph/tracing.js"
         : "../../src/graph/tracing.ts",
     import.meta.url,
@@ -74,7 +75,7 @@ async function runTracing(extraEnv: Record<string, string> = {}, argv0?: string)
         }));
     `;
     const child = spawn(process.execPath, [
-        "--disable-warning=ExperimentalWarning", "--experimental-strip-types",
+        ...(useSource ? ["--disable-warning=ExperimentalWarning", "--experimental-strip-types"] : []),
         "--input-type=module", "--eval", script,
     ], {
         argv0,

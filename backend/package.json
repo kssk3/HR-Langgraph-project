@@ -9,7 +9,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server/main.js",
-    "test": "npm run build && node --test test/server/*.test.mjs"
+    "test": "npm run test:graph && node --test test/server/*.test.mjs",
+    "test:graph": "npm run build && vitest run test/graph"
   },
   "dependencies": {
     "@langchain/core": "^1.5.3",
@@ -30,6 +31,8 @@
     "@types/node": "^22",
     "@types/pg": "^8",
     "embedded-postgres": "17.12.0-beta.19",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vite": "6.4.6",
+    "vitest": "4.1.12"
   }
 }

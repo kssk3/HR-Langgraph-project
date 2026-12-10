@@ -4,6 +4,28 @@ import type { BandResult, Fact } from "../types.js";
 import type { S, U } from "../state.js";
 import { withRetry } from "../retry.js";
 
+const salaryLabel = String.raw`(?:(?:[0-9]{4}\s*년\s*)?(?:희망\s*)?연봉\s*[:：]?\s*)?`;
+const integer = String.raw`(?:[0-9]{1,16}|[0-9]{1,3}(?:,[0-9]{3}){1,5})`;
+const wonAmount = String.raw`(?<won>${integer})\s*(?:원|KRW)`;
+const scaledAmount = String.raw`(?:(?<hundredMillions>${integer})\s*억\s*)?(?:(?<tenThousands>${integer})\s*만\s*)?원`;
+const annualKrwQuote = new RegExp(`^${salaryLabel}(?:${wonAmount}|${scaledAmount})$`, "i");
+
+function parseAnnualKrw(quote: string): number | undefined {
+    const groups = annualKrwQuote.exec(quote.trim())?.groups;
+    if (!groups) return undefined;
+
+    const { won, hundredMillions, tenThousands } = groups;
+    if (won === undefined && hundredMillions === undefined && tenThousands === undefined) {
+        return undefined;
+    }
+
+    const amount =
+        Number(won?.replaceAll(",", "") ?? 0) +
+        Number(hundredMillions?.replaceAll(",", "") ?? 0) * 100_000_000 +
+        Number(tenThousands?.replaceAll(",", "") ?? 0) * 10_000;
+    return Number.isSafeInteger(amount) ? amount : undefined;
+}
+
 const VerifyState = Annotation.Root({
     fileId: Annotation<string>,
     role: Annotation<string>,
@@ -28,8 +50,11 @@ export function buildVerification(deps: Deps) {
         .addNode("check_band", async (s) => {
             // 부모 reducer(upsertBy)는 같은 id면 나중 값이 이기므로 마지막 항목을 읽는다.
             const pay = s.facts.findLast((f) => f.id === "f-pay");
-            const amount = pay
-                ? Number(pay.sources[0]?.quote.replace(/\D/g, "")) || undefined
+            // 원문은 보존하고, 여러 출처가 있으면 모두 같은 금액을 가리켜야 한다.
+            const [firstAmount, ...otherAmounts] =
+                pay?.sources.map(({ quote }) => parseAnnualKrw(quote)) ?? [];
+            const amount = otherAmounts.every((value) => value === firstAmount)
+                ? firstAmount
                 : undefined;
             return {
                 band: await withRetry(() =>

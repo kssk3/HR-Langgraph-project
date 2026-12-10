@@ -189,7 +189,7 @@ describe("3단계 재심의", () => {
                         {
                             docId: "payslip-01",
                             page: 1,
-                            quote: "65,000,000 KRW",
+                            quote: "희망 연봉 6,500만 원",
                         },
                     ],
                 },
@@ -207,6 +207,57 @@ describe("3단계 재심의", () => {
         expect(out.resumeFacts.find((f) => f.id === "f-band")?.text).toContain(
             "above_band",
         );
+    });
+});
+
+describe("3단계 처우 조회 금액", () => {
+    const cases: [string[], number | undefined][] = [
+        [["55,000,000 KRW"], 55_000_000],
+        [["5,500만 원"], 55_000_000],
+        [["2026년 희망 연봉 65,000,000 KRW"], 65_000_000],
+        [["1억 2,500만 원"], 125_000_000],
+        [["5,500만 원", "55,000,000 KRW"], 55_000_000],
+        [["6,000만~6,500만 원"], undefined],
+        [["기본급 5,500만 원 + 상여금 500만 원"], undefined],
+        [["월급 5,500,000 KRW"], undefined],
+        [["65,000 USD"], undefined],
+        [["55,00,000 KRW"], undefined],
+        [["9,007,199,254,740,992 KRW"], undefined],
+        [["55,000,000 KRW", "65,000,000 KRW"], undefined],
+    ];
+
+    it.each(cases)("%j를 원화 연봉으로 확인한다", async (quotes, expectedAmount) => {
+        const amounts: (number | undefined)[] = [];
+        const facts = candidate01Facts.map((fact) =>
+            fact.id === "f-pay"
+                ? {
+                      ...fact,
+                      sources: quotes.map((quote) => ({ docId: "resume-01", page: 2, quote })),
+                  }
+                : fact,
+        );
+        const { deps } = makeFakeDeps({
+            extractFacts: async () => facts,
+            checkBand: async ({ amount }) => {
+                amounts.push(amount);
+                return amount === undefined
+                    ? { result: "unknown", reason: "amount_missing", policyVersion: "v1" }
+                    : { result: "within_band", policyVersion: "v1" };
+            },
+        });
+        const out = await buildGraph(deps).compile().invoke({
+            caseId: "c3-pay",
+            driveFileId: "d",
+            role: "backend",
+            policyVersion: "v1",
+        });
+
+        expect(amounts).toEqual([expectedAmount]);
+        expect(out.compensation?.result).toBe(
+            expectedAmount === undefined ? "unknown" : "within_band",
+        );
+        expect(out.resumeFacts.find((fact) => fact.id === "f-pay")?.sources.map(({ quote }) => quote))
+            .toEqual(quotes);
     });
 });
 

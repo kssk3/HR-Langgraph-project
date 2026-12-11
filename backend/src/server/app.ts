@@ -60,7 +60,12 @@ export function buildApp({
         .then(() => runScreening({ threadId, driveFileId: input.drive_file_id, role: input.role }))
         .then(result => 'status' in result && result.status === 'needs_review'
           ? approvals.recordHeld(threadId, result) : jobs.complete(threadId, completedScreening.parse(result)))
-        .catch(() => request.log.error({ threadId }, 'Synthetic screening did not complete'));
+        .catch(() => {
+          request.log.error({ threadId }, 'Synthetic screening did not complete');
+          return jobs.markExecutionFailed(threadId).catch(() => {
+            request.log.error({ threadId }, 'Screening execution failure storage could not be confirmed');
+          });
+        });
       pending.add(task);
       void task.then(() => pending.delete(task));
       return reply.code(202).send({ thread_id: threadId });

@@ -65,10 +65,11 @@ export const completedScreening = z.union([
 ]);
 export type CompletedScreening = z.infer<typeof completedScreening>;
 
-export function dossier(thread_id: string, result: CompletedScreening | null) {
+export function dossier(thread_id: string, result: CompletedScreening | null, executionFailed: boolean) {
+  const failed = result === null && executionFailed;
   return {
     thread_id,
-    status: result ? 'completed' : 'queued',
+    status: result ? 'completed' : failed ? 'failed' : 'queued',
     resumeFacts: result?.resumeFacts ?? [],
     techReview: result?.techReview ?? null,
     hrReview: result?.hrReview ?? null,
@@ -79,6 +80,6 @@ export function dossier(thread_id: string, result: CompletedScreening | null) {
     finalDecision: result?.finalDecision ?? null,
     interviewQuestions: result?.interviewQuestions ?? [],
     publication: { status: 'not_requested', key: null, pageId: null, url: null, error: null },
-    error: null,
+    error: failed ? { code: 'graph_execution_failed', message: 'Synthetic graph execution failed.' } : null,
   };
 }

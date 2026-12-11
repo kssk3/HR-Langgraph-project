@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { CardKind, CardRef } from '../adapters/card-publisher.js';
@@ -12,6 +13,7 @@ const savedDossier = z.object({
   thread_id: z.uuid(),
   owner_id: z.string(),
   completed_result: completedScreening.nullable(),
+  execution_failed: z.boolean(),
   held_result: heldScreening.nullable(),
   approval_card: cardReference.nullable(),
   approval_card_claimed: z.boolean(),
@@ -35,7 +37,7 @@ const cardDeliveryColumns = {
 };
 
 export async function migrateScreeningJobs(pool: Pool) {
-  for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql']) {
+  for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql', '003_screening_execution_failure.sql']) {
     const migration = new URL(`../../migrations/${name}`, import.meta.url);
     await pool.query(await readFile(migration, 'utf8'));
   }
@@ -58,7 +60,7 @@ export function screeningJobs(pool: Pool) {
     async complete(threadId: string, result: CompletedScreening) {
       await pool.query(
         `UPDATE screening_jobs SET completed_result = $2
-         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL`,
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
         [threadId, JSON.stringify(result)],
       );
     },
@@ -66,9 +68,27 @@ export function screeningJobs(pool: Pool) {
     async hold(threadId: string, result: HeldScreening) {
       await pool.query(
         `UPDATE screening_jobs SET held_result = $2
-         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL`,
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
         [threadId, JSON.stringify(result)],
       );
+    },
+
+    async markExecutionFailed(threadId: string) {
+      const saveFailure = () => pool.query(
+        `UPDATE screening_jobs SET execution_failed = true
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
+        [threadId],
+      );
+
+      for (const retryDelayMs of [50, 100]) {
+        try {
+          await saveFailure();
+          return;
+        } catch {
+          await delay(retryDelayMs);
+        }
+      }
+      await saveFailure();
     },
 
     async approve(threadId: string, approval: RecordedApproval) {
@@ -118,7 +138,7 @@ export function screeningJobs(pool: Pool) {
     async find(threadId: string) {
       if (!z.uuid().safeParse(threadId).success) return undefined;
       const found = await pool.query(
-        `SELECT thread_id, owner_id, completed_result, held_result,
+        `SELECT thread_id, owner_id, completed_result, held_result, execution_failed,
                 approval_card, approval_card_claimed, approval_card_payload_invalid,
                 approval, final_card, final_card_claimed, final_card_payload_invalid
          FROM screening_jobs WHERE thread_id = $1`,

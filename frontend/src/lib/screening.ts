@@ -174,6 +174,7 @@ const P = {
   admin: { tone: 'action', mark: '!', text: '관리자 결정 필요' },
   review: { tone: 'action', mark: '!', text: '사람 검토 필요' },
   pubWait: { tone: 'wait', mark: '◌', text: '발행 확인 중' },
+  pubUnconfirmed: { tone: 'wait', mark: '◌', text: '발행 여부 미확인' },
   pubNone: { tone: 'done', mark: '✓', text: '발행 요청 없음' },
   published: { tone: 'done', mark: '✓', text: '발행 완료' },
   pubFailed: { tone: 'error', mark: '!', text: '발행 실패' },
@@ -183,7 +184,7 @@ const P = {
 } as const satisfies Record<string, Phase>;
 
 // 지금 단계 칩. 심사 결과(dossier) 기준.
-export function phaseOf(d: Dossier): Phase {
+export function phaseOf(d: Dossier, halted = false): Phase {
   switch (d.status) {
     case 'queued':
       return P.queued;
@@ -200,7 +201,7 @@ export function phaseOf(d: Dossier): Phase {
         case 'failed':
           return P.pubFailed;
         case 'pending_confirmation':
-          return P.pubWait;
+          return halted ? P.pubUnconfirmed : P.pubWait;
         case 'not_requested':
           return P.pubNone;
       }
@@ -227,23 +228,30 @@ function blockedVerdict(error: ApiError): { phase: Phase; sentence: string } {
   }
 }
 
-// 단계 목록 위에 놓는 결론 한 문장(시안 B에서 빌림).
+const stoppedVerdict = (lastKnown: string): string => `${lastKnown} 자동 확인을 멈췄습니다.`;
+
+// 단계 목록 위와 읽기 프로그램에 같은 결론을 전달한다.
 export function verdictOf(screen: Screen): { phase: Phase; sentence: string } {
   if (screen.kind === 'form') return { phase: P.form, sentence: '심사할 이력서 파일과 직무를 넣고 보내 주세요.' };
-  const { dossier: d, problem } = screen;
+  const { dossier: d, problem, halted } = screen;
   if (problem && !isTransient(problem)) return blockedVerdict(problem);
   if (d === null) {
+    if (halted) return { phase: P.noAnswer, sentence: stoppedVerdict('아직 서버에서 심사 결과를 받지 못했습니다.') };
     return problem
       ? { phase: P.noAnswer, sentence: '서버 응답을 받지 못해 잠시 뒤 다시 확인합니다.' }
       : { phase: P.first, sentence: '접수됐습니다. 첫 결과를 확인하는 중입니다.' };
   }
-  const phase = phaseOf(d);
+  const phase = phaseOf(d, halted);
   const open = d.conflictReasons.filter((c) => !c.resolved).length;
   switch (d.status) {
     case 'queued':
-      return { phase, sentence: '접수됐고 심사 차례를 기다리는 중입니다.' };
+      return { phase, sentence: halted ? stoppedVerdict('마지막 확인 때 심사 차례를 기다리고 있었습니다.') : '접수됐고 심사 차례를 기다리는 중입니다.' };
     case 'processing': {
       const round = d.peerRounds.length;
+      if (halted) {
+        const lastKnown = round > 0 ? `마지막 확인 때 라운드 ${round}를 진행 중이었습니다.` : '마지막 확인 때 기술·HR 심사를 진행 중이었습니다.';
+        return { phase, sentence: stoppedVerdict(lastKnown) };
+      }
       const head = round > 0 ? `라운드 ${round}에서` : '지금';
       return {
         phase,
@@ -252,12 +260,21 @@ export function verdictOf(screen: Screen): { phase: Phase; sentence: string } {
     }
     case 'failed':
       return { phase, sentence: '심사가 중간에 실패해 결론이 나지 않았습니다.' };
-    case 'needs_review':
-      return d.adminReview?.status === 'pending_approval'
+    case 'needs_review': {
+      const adminPending = d.adminReview?.status === 'pending_approval';
+      if (halted) {
+        const lastKnown = adminPending ? '마지막 확인 때 관리자 결정을 기다리고 있었습니다.' : `마지막 확인 때 미해결 이견 ${open}건이 있었습니다.`;
+        return { phase, sentence: stoppedVerdict(lastKnown) };
+      }
+      return adminPending
         ? { phase, sentence: '기술과 HR 의견이 합의되지 않아 관리자 결정을 기다리고 있습니다.' }
         : { phase, sentence: `남은 이견 ${open}건이 있어 사람의 검토를 기다리고 있습니다.` };
+    }
     case 'completed': {
-      if (d.finalDecision === null) return { phase, sentence: '심사는 끝났지만 서버가 결론을 보내지 않았습니다.' };
+      if (d.finalDecision === null) {
+        const sentence = '심사는 끝났지만 서버가 결론을 보내지 않았습니다.';
+        return { phase, sentence: halted && d.publication.status === 'pending_confirmation' ? stoppedVerdict(sentence) : sentence };
+      }
       const who = adminApproved(d) ? '관리자 승인으로 ' : '';
       const rec = `‘${recLabel(d.finalDecision.code)}’`;
       switch (d.publication.status) {
@@ -266,7 +283,12 @@ export function verdictOf(screen: Screen): { phase: Phase; sentence: string } {
         case 'failed':
           return { phase, sentence: `${who}결론은 ${rec}이지만 Notion에 발행하지 못했습니다.` };
         case 'pending_confirmation':
-          return { phase, sentence: `${who}결론은 ${rec}이며 Notion 발행을 확인하는 중입니다.` };
+          return {
+            phase,
+            sentence: halted
+              ? stoppedVerdict(`${who}결론은 ${rec}이며 마지막 확인 때 Notion 발행 여부는 미확인이었습니다.`)
+              : `${who}결론은 ${rec}이며 Notion 발행을 확인하는 중입니다.`,
+          };
         case 'not_requested':
           return { phase, sentence: `${who}결론은 ${rec}이며 Notion 발행은 요청하지 않았습니다.` };
       }

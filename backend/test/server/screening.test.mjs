@@ -26,6 +26,8 @@ const graphFixture = await loadFixture(process.env.HR_RUNNER_FIXTURE);
 const reconciliationFixture = graphFixture ?? await loadFixture(
   new URL('../../../docs/contracts/graph-runner.v1.json', import.meta.url));
 const cases = httpFixture?.post.examples;
+const failedDossier = (httpFixture ?? await loadFixture(
+  new URL('../../../docs/contracts/http.v1.json', import.meta.url))).get.examples.failed;
 const duplicateIntake = {
   httpStatus: 409,
   body: { error: { code: 'idempotency_conflict', message: '이미 사용한 요청 키입니다.' } },
@@ -283,21 +285,27 @@ test('retrieves a legacy stored completion without review history', async () => 
   });
 });
 
-// Invalid sources and supplied history stay unpersisted as completed results.
+// A runner exception becomes the public failed response, even after the accepting server closes.
+test('retrieves a durable failed dossier after the screening runner throws', async () => {
+  const threadId = await submitRunnerResult(async () => {
+    throw new Error('Private runner detail');
+  });
+  assert.deepEqual(await send(dossierPath(threadId)), withThread(failedDossier, threadId));
+});
+
+// Invalid sources and supplied history fail the job without creating a completed result.
 for (const [name, mutateResult] of [
   ['nonpositive document page', result => { result.resumeFacts[0].source.page = 0; }],
   ['malformed recorded round', result => { result.peerRounds[0].techReview.change = 42; }],
   ['partial review history', result => { delete result.hrReview; }],
   ['reconciliation beyond the limit', result => { result.reconciliationAttempts = 3; }],
 ]) {
-  test(`does not persist a completion with a ${name}`, async () => {
+  test(`reports a failed dossier for a runner result with a ${name}`, async () => {
     const runnerResult = structuredClone(reconciledState);
     runnerResult.resumeFacts = [runnerResult.resumeFacts[0]];
     mutateResult(runnerResult);
     const threadId = await submitRunnerResult(async () => runnerResult);
-    const result = await send(dossierPath(threadId));
-    assert.equal(result.httpStatus, 200);
-    assert.equal(result.body.status, 'queued');
+    assert.deepEqual(await send(dossierPath(threadId)), withThread(failedDossier, threadId));
     const stored = await observer.query('SELECT completed_result FROM screening_jobs WHERE thread_id = $1', [threadId]);
     assert.deepEqual(stored.rows, [{ completed_result: null }]);
   });

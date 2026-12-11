@@ -19,7 +19,7 @@ function deliveryStatus(card: CardRef | null, payloadInvalid: boolean) {
 }
 
 export function screeningDossier(job: SavedDossier) {
-  const base = dossier(job.thread_id, job.completed_result);
+  const base = dossier(job.thread_id, job.completed_result, job.execution_failed);
   if (!job.held_result) return base;
   const { state, adminReviewRequest } = job.held_result;
   const approval = job.approval;

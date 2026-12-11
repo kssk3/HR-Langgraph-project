@@ -66,6 +66,60 @@ test('every GET example in the contract is covered by these tests', () => {
   ]);
 });
 
+test('at the polling limit the last error is visible and only manual checking is offered', async () => {
+  const problem: ApiError = { kind: 'server', httpStatus: 503, code: null, message: 'Service unavailable' };
+  const queued = await dossier('queued');
+  const retrying = renderApp(track(queued, problem));
+  assert.match(retrying, /자동으로 다시 확인합니다/);
+
+  for (const name of ['queued', 'held']) {
+    const stopped = renderApp(track(await dossier(name), problem, true));
+    assert.match(stopped, /Service unavailable/);
+    assert.match(stopped, /자동 확인을 멈췄습니다/);
+    assert.match(stopped, /data-act="retry"[^>]*>지금 다시 확인/);
+    assert.doesNotMatch(stopped, /자동으로 다시 확인|이 단계가 자동으로 바뀝니다/);
+  }
+
+  const stoppedWithoutError = renderApp(track(queued, null, true));
+  assert.match(stoppedWithoutError, /자동 확인을 멈췄습니다/);
+  assert.doesNotMatch(stoppedWithoutError, /자동으로 다시 확인/);
+});
+
+test('after the first dossier never arrives, the polling limit stops retry promises and the loading placeholder', () => {
+  const problem: ApiError = { kind: 'server', httpStatus: 503, code: null, message: 'Service unavailable' };
+  const retrying = track(null, problem);
+  assert.match(verdictOf(retrying).sentence, /잠시 뒤 다시 확인/);
+  assert.match(renderApp(retrying), /class="skeleton-block"/);
+
+  const stopped = track(null, problem, true);
+  assert.match(verdictOf(stopped).sentence, /자동 확인을 멈췄습니다/);
+  const html = renderApp(stopped);
+  assert.match(html, /Service unavailable/);
+  assert.match(html, /data-act="retry"[^>]*>지금 다시 확인/);
+  assert.doesNotMatch(html, /잠시 뒤 다시 확인|class="skeleton-block"/);
+});
+
+test('at the polling limit a pending publication keeps the decision and shows unconfirmed publication', async () => {
+  const pending = await dossier('publication-pending');
+  const active = renderApp(track(pending));
+  assert.match(active, /Notion 발행을 확인하는 중/);
+  assert.match(active, /class="spinner"/);
+
+  const stopped = track(pending, null, true);
+  const { sentence } = verdictOf(stopped);
+  assert.match(sentence, /직급 검토 조건으로 면접 진행/);
+  assert.match(sentence, /자동 확인을 멈췄습니다/);
+  const html = renderApp(stopped);
+  assert.match(html, /마지막 확인 때 Notion 발행 여부 미확인/);
+  assert.match(html, /같은 발행 키로 한 번만 만듭니다/);
+  assert.match(html, /data-act="retry"[^>]*>지금 다시 확인/);
+  assert.doesNotMatch(html, /확인하는 중|발행 확인 중|class="spinner"/);
+
+  const withoutDecision = track({ ...pending, finalDecision: null }, null, true);
+  assert.match(verdictOf(withoutDecision).sentence, /서버가 결론을 보내지 않았습니다/);
+  assert.match(verdictOf(withoutDecision).sentence, /자동 확인을 멈췄습니다/);
+});
+
 test('queued: step 1 is current, nothing to press, polling continues', async () => {
   const d = await dossier('queued');
   const steps = stepsOf(d);

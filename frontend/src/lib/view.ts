@@ -27,7 +27,8 @@ function chip(p: Phase): string {
 const DONE_CHIP = chip({ tone: 'done', mark: '✓', text: '끝남' });
 const TODO_CHIP = chip({ tone: 'idle', mark: '○', text: '대기' });
 
-function live(text: string): string {
+function progressLine(text: string, halted: boolean): string {
+  if (halted) return `<p class="muted">${esc(text)}</p>`;
   return `<p class="live"><span class="spinner" aria-hidden="true"></span>${esc(text)}</p>`;
 }
 
@@ -86,17 +87,18 @@ interface StepParts {
   details?: { key: string; label: string; body: string };
 }
 
-function stepParts(step: StepView, d: Dossier, primary: Action | null): StepParts {
+function stepParts(step: StepView, d: Dossier, primary: Action | null, halted: boolean): StepParts {
   const isPrimary = (kind: Action['kind']): boolean => primary?.kind === kind;
   const open = d.conflictReasons.filter((c) => !c.resolved);
   switch (step.n) {
     case 1:
-      return step.state === 'current' ? { panel: live('차례를 기다리는 중 · 자동으로 다시 확인합니다') } : {};
+      return step.state === 'current' ? { panel: progressLine(halted ? '마지막 확인 때 심사 대기 중' : '차례를 기다리는 중 · 자동으로 다시 확인합니다', halted) } : {};
     case 2:
       if (step.state === 'current') {
+        const status = d.peerRounds.length > 0 ? `라운드 ${d.peerRounds.length} 진행 중` : '심사 진행 중';
         return {
           panel:
-            live(d.peerRounds.length > 0 ? `라운드 ${d.peerRounds.length} 진행 중` : '심사 진행 중') +
+            progressLine(halted ? `마지막 확인 때 ${status}` : status, halted) +
             open.map((c) => `<p class="muted">이견: ${esc(c.reason)}</p>`).join('') +
             roundsHtml(d.peerRounds),
         };
@@ -122,9 +124,9 @@ function stepParts(step: StepView, d: Dossier, primary: Action | null): StepPart
           const checks = a.checks.length
             ? `<details data-key="checks"><summary>관리자가 정할 것 ${a.checks.length}가지</summary><ul class="checks">${a.checks.map((c) => `<li>${esc(c.question)}</li>`).join('')}</ul></details>`
             : '';
-          return { panel: `<p><b>${esc(a.reason)}</b></p>${button}${live('결정을 기다리는 중 · 승인되면 이 단계가 자동으로 바뀝니다')}${checks}` };
+          return { panel: `<p><b>${esc(a.reason)}</b></p>${button}${progressLine(halted ? '마지막 확인 때 관리자 결정 대기 중' : '결정을 기다리는 중 · 승인되면 이 단계가 자동으로 바뀝니다', halted)}${checks}` };
         }
-        return { panel: `${conflictsHtml(d)}${live('사람의 검토를 기다리는 중 · 자동으로 다시 확인합니다')}` };
+        return { panel: `${conflictsHtml(d)}${progressLine(halted ? '마지막 확인 때 사람의 검토 대기 중' : '사람의 검토를 기다리는 중 · 자동으로 다시 확인합니다', halted)}` };
       }
       if (step.state === 'error') return { panel: '<p><b>서버가 결론 없이 완료 상태를 보냈습니다.</b></p>' };
       if (step.state === 'done' && d.finalDecision) {
@@ -139,9 +141,9 @@ function stepParts(step: StepView, d: Dossier, primary: Action | null): StepPart
     case 4: {
       const pub = d.publication;
       if (step.state === 'current') {
-        const text = pub.status === 'pending_confirmation' ? 'Notion 페이지가 만들어졌는지 확인하는 중' : 'Notion 발행을 준비하는 중';
+        const text = halted ? '마지막 확인 때 Notion 발행 여부 미확인' : 'Notion 페이지가 만들어졌는지 확인하는 중';
         const key = pub.key ? `<p class="muted">같은 발행 키로 한 번만 만듭니다 · <span class="mono">${esc(pub.key)}</span></p>` : '';
-        return { panel: live(text) + key };
+        return { panel: progressLine(text, halted) + key };
       }
       if (step.state === 'done' && pub.status === 'not_requested') {
         return { panel: '<p class="muted">이 심사는 Notion 발행을 요청하지 않아 결과 링크가 없습니다.</p>' };
@@ -168,24 +170,25 @@ function stepParts(step: StepView, d: Dossier, primary: Action | null): StepPart
   }
 }
 
-function stepChip(step: StepView, d: Dossier): string {
+function stepChip(step: StepView, d: Dossier, halted: boolean): string {
   if (step.state === 'done') return DONE_CHIP;
   if (step.state === 'todo') return TODO_CHIP;
-  return chip(phaseOf(d));
+  return chip(phaseOf(d, halted));
 }
 
-function stepsHtml(d: Dossier, primary: Action | null): string {
+function stepsHtml(d: Dossier, primary: Action | null, halted: boolean): string {
   const items = stepsOf(d).map((step) => {
-    const parts = stepParts(step, d, primary);
+    const parts = stepParts(step, d, primary, halted);
     const note = step.note ? `<span class="note">${esc(step.note)}</span>` : '';
     const name = `${step.n}. ${esc(step.title)}`;
-    const title = `<h3>${name}</h3>${stepChip(step, d)}${note}`;
+    const status = stepChip(step, d, halted);
+    const title = `<h3>${name}</h3>${status}${note}`;
     const current = step.state === 'current' || step.state === 'error' ? ' aria-current="step"' : '';
     let body: string;
     if (step.state === 'done' && parts.details && !parts.panel) {
       // 끝난 단계는 제목 한 줄로 접는다. 펼치면 내용이 나온다(F5 휴대폰 보완).
       // 펼침 단추(summary) 안에는 제목 요소를 넣지 않는다: 단추 안 제목은 제목 이동에서 빠진다(검토 지적 3).
-      const row = `<span class="step-name">${name}</span>${stepChip(step, d)}${note}`;
+      const row = `<span class="step-name">${name}</span>${status}${note}`;
       body = `<details class="fold" data-key="${parts.details.key}"><summary class="step-title">${row}<span class="sr-only">${esc(parts.details.label)}</span></summary><div class="fold-body">${parts.details.body}</div></details>`;
     } else {
       body =
@@ -273,7 +276,7 @@ export function renderApp(screen: Screen): string {
 
   const primary = primaryActionOf(screen);
   const verdict = verdictOf(screen);
-  const { dossier: d, problem } = screen;
+  const { dossier: d, problem, halted } = screen;
   const blocked = problem !== null && !isTransient(problem);
   let html = headerHtml(primary?.kind !== 'restart');
   // 알림(aria-live)과 '마지막 확인' 시각은 다시 그리는 영역 밖에서 app.ts가 따로 갱신한다(검토 지적 1).
@@ -286,15 +289,16 @@ export function renderApp(screen: Screen): string {
     return html + requestHtml(screen);
   }
 
-  if (problem || screen.halted) {
-    const text = problem ? `서버 응답을 받지 못했습니다 (${esc(problem.message)}). 자동으로 다시 확인합니다.` : '자동 확인을 멈췄습니다. 필요하면 지금 다시 확인하세요.';
+  if (problem || halted) {
+    const error = problem ? `서버 응답을 받지 못했습니다 (${esc(problem.message)}). ` : '';
+    const next = halted ? '자동 확인을 멈췄습니다. 필요하면 지금 다시 확인하세요.' : '자동으로 다시 확인합니다.';
     const button = primary?.kind === 'retry-now' ? actionButton(primary, true) : actionButton({ kind: 'retry-now', label: '지금 다시 확인' }, false);
-    html += `<section class="warn" data-group><p>${text}</p>${actions(button)}</section>`;
+    html += `<section class="warn" data-group><p>${error}${next}</p>${actions(button)}</section>`;
   }
 
   html += requestHtml(screen);
-  if (d) html += stepsHtml(d, primary) + extrasHtml(d);
-  else html += `<div class="skeleton-block" data-group aria-hidden="true"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  if (d) html += stepsHtml(d, primary, halted) + extrasHtml(d);
+  else if (!halted) html += `<div class="skeleton-block" data-group aria-hidden="true"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   return html;
 }
 

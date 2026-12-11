@@ -34,6 +34,8 @@ export default defineConfig({
       // --ignore-lock: AI 도구 안에서 실행하면 Astro 7이 개발 서버를 스스로 뒤로 돌려(자동 background) Playwright가 놓친다.
       command: `npx astro dev --ignore-lock --host 127.0.0.1 --port ${WEB_PORT}`,
       env: {
+        // Playwright에서 띄운 Astro만 .env의 F7 연결을 비우고 F6 모의 서버를 쓴다.
+        SYNTHETIC_PROXY_TARGET: '',
         MOCK_PROXY_TARGET: `http://127.0.0.1:${MOCK_PORT}`,
         PUBLIC_API_BASE_URL: WEB,
         PUBLIC_POLL_MS: '300',

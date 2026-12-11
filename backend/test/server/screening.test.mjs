@@ -201,9 +201,9 @@ const reconciledState = reconciliationFixture.snapshots['completed-with-new-evid
 const { techReview, hrReview, peerRounds, conflictReasons, reconciliationAttempts } = reconciledState;
 const reconciledHistory = { techReview, hrReview, peerRounds, conflictReasons, reconciliationAttempts };
 
-async function submitRunnerResult(runScreening) {
+async function submitRunnerResult(runScreening, jobsPool = pool) {
   const cards = syntheticCards();
-  const server = buildApp({ pool, authenticate, runScreening, cardPublisher: cards });
+  const server = buildApp({ pool: jobsPool, authenticate, runScreening, cardPublisher: cards });
   let threadId;
   try {
     const base = await server.listen({ host: '127.0.0.1', port: 0 });
@@ -291,6 +291,47 @@ test('retrieves a durable failed dossier after the screening runner throws', asy
     throw new Error('Private runner detail');
   });
   assert.deepEqual(await send(dossierPath(threadId)), withThread(failedDossier, threadId));
+});
+
+function rejectFailureWrites(count) {
+  return {
+    failureWrites: 0,
+    async query(sql, values) {
+      if (sql.startsWith('UPDATE screening_jobs SET execution_failed = true')) {
+        this.failureWrites++;
+        if (this.failureWrites <= count) throw new Error('Synthetic database write timeout');
+      }
+      return pool.query(sql, values);
+    },
+  };
+}
+
+// A temporary write failure must not hide the failed outcome or rerun the screening.
+test('retrieves a failed dossier after the first execution failure write rejects', async () => {
+  const jobsPool = rejectFailureWrites(1);
+  let runnerCalls = 0;
+  const threadId = await submitRunnerResult(async () => {
+    runnerCalls++;
+    throw new Error('Private runner detail');
+  }, jobsPool);
+
+  assert.equal(jobsPool.failureWrites, 2);
+  assert.equal(runnerCalls, 1);
+  assert.deepEqual(await send(dossierPath(threadId)), withThread(failedDossier, threadId));
+});
+
+test('stops after three attempts when each execution failure write rejects', async () => {
+  const jobsPool = rejectFailureWrites(3);
+  const threadId = await submitRunnerResult(async () => {
+    throw new Error('Private runner detail');
+  }, jobsPool);
+
+  assert.equal(jobsPool.failureWrites, 3);
+  const result = await send(dossierPath(threadId));
+  assert.equal(result.httpStatus, 200);
+  assert.equal(result.body.thread_id, threadId);
+  assert.equal(result.body.status, 'queued');
+  assert.equal(result.body.error, null);
 });
 
 // Invalid sources and supplied history fail the job without creating a completed result.

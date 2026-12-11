@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { CardKind, CardRef } from '../adapters/card-publisher.js';
@@ -73,11 +74,21 @@ export function screeningJobs(pool: Pool) {
     },
 
     async markExecutionFailed(threadId: string) {
-      await pool.query(
+      const saveFailure = () => pool.query(
         `UPDATE screening_jobs SET execution_failed = true
          WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
         [threadId],
       );
+
+      for (const retryDelayMs of [50, 100]) {
+        try {
+          await saveFailure();
+          return;
+        } catch {
+          await delay(retryDelayMs);
+        }
+      }
+      await saveFailure();
     },
 
     async approve(threadId: string, approval: RecordedApproval) {

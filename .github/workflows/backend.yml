@@ -1,0 +1,36 @@
+name: backend
+
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - 'docs/contracts/**'
+      - '.github/workflows/backend.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'docs/contracts/**'
+      - '.github/workflows/backend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      HR_HTTP_FIXTURE: ${{ github.workspace }}/docs/contracts/http.v1.json
+      HR_RUNNER_FIXTURE: ${{ github.workspace }}/docs/contracts/graph-runner.v1.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test

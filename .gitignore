@@ -9,5 +9,9 @@ test-results/
 !.env.example
 .DS_Store
 
+# Archify 분석 결과물 (매번 다시 생성되므로 커밋하지 않음)
+.archify/
+.analysis/
+
 # 개인 학습용 구현 코드 노트 (커밋하지 않음)
 *.local.md

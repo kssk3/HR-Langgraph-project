@@ -1,53 +1,55 @@
-# Fastify server and data reliability plan
+# Fastify 서버와 데이터 신뢰성 계획
 
-Status: planning only. Earth owns the proposed server and integration scope. The first dependency is a shared request, response, and graph handoff example agreed with kssk3 and the HTTP consumers. [Project plan](../docs/PLAN.md) · [Handoff](../docs/handoff.md)
+`main`의 `7b4d866` 기준으로 Fastify의 심사 접수, 심사 기록 조회, 모의 심사 실행기가 구현됐으며 로컬 서버 테스트에서 해당 동작을 확인했다. 남은 그래프 실행기와 체크포인트 실습은 kssk3가 진행한다. 서버 인터페이스는 Earth가 담당한다. 현재 Fastify 진입점은 모의 실행기를 사용한다. [프로젝트 계획](../docs/PLAN.md) · [인계서](../docs/handoff.md)
 
-## Ownership and paths
+## 담당과 파일 경로
 
-| Owner | Proposed paths | Handoff |
+| 담당 | 제안 경로와 범위 | 인계 항목 |
 | --- | --- | --- |
-| Earth, server and data | `backend/src/server/`, `backend/src/persistence/`, `backend/src/adapters/`, `backend/test/server/`, server migrations and backend package/runtime configuration | Documented API behavior, a fake graph runner, setup and verification commands, and a traceable live test result after integration |
-| kssk3, screening behavior | Reserve `backend/src/graph/` and `backend/src/prompts/`. Align these paths and graph test locations with `backend/ROADMAP.md` when it exists. | Runnable graph entry point, expected progress and final state, and the meaning of failed or held runs |
+| Earth · 서버와 데이터 | `backend/src/server/`, `backend/src/persistence/`, `backend/src/adapters/`, `backend/test/server/`, 서버 마이그레이션, 백엔드 패키지와 실행 환경 설정 | 문서로 정리한 API 동작, 모의 그래프 실행기, 설정·검증 명령, 통합 후 추적 가능한 실제 연동 검사 결과 |
+| kssk3 · 심사 동작 | `backend/src/graph/`와 `backend/src/prompts/`를 사용한다. `backend/ROADMAP.md`가 있으면 이 경로와 그래프 테스트 위치를 그 문서에 맞춘다. | 실행할 수 있는 그래프 진입점, 예상 진행 상태와 최종 상태, 실패하거나 보류된 실행의 의미 |
 
-The server validates requests, stores jobs, runs the supplied graph with its `thread_id`, and exposes status. It uses the graph's recorded decision, questions and branch outcomes. kssk3 owns graph state, nodes, edges, reducers, prompts, tool-call timing and learning tests. Backend, frontend and the compensation MCP server run independently. HTTP and MCP examples in `docs/` connect them.
+서버는 요청을 검증하고 작업을 저장한 뒤, 전달받은 그래프를 해당 `thread_id`로 실행하고 상태를 조회할 수 있게 한다. 판정, 질문, 분기 결과는 그래프가 기록한 값을 사용한다. 그래프 상태, 노드, 엣지, 리듀서, 프롬프트, 도구 호출 시점과 학습용 테스트는 kssk3가 담당한다. 백엔드, 프런트엔드, 처우 MCP 서버는 각각 독립적으로 실행하고 `docs/`의 HTTP와 MCP 예시에 맞춰 연결한다.
 
-## Implementation order and evidence
+## 통합 단계와 검증 근거
 
-| Step | Input and work | Evidence to hand off |
+| 단계 | 입력과 작업 | 인계할 검증 근거 |
 | --- | --- | --- |
-| 1. Agree the boundary | Use the project plan and handoff to align JSON field names, validation and error responses, request key scope, dossier permissions, and polling statuses. Agree on the graph input, `thread_id`, progress and final state, and error semantics with kssk3. | Shared request and response examples for accepted, processing, held, failed and published runs. Define what the API returns for a missing or unauthorized dossier. |
-| 2. Build the smallest server slice | With a fake graph runner and a separate test PostgreSQL database, start Fastify, validate configuration and JSON, persist `POST /v1/candidate/screen` before returning `202`, and serve `GET /v1/candidate/{thread_id}/dossier`. Start with a synthetic run that reaches a decision and returns three questions. | One accepted POST and a GET for the same `thread_id`, with the agreed JSON examples and a stored job. Check invalid input, lookup access and an unavailable database. Hand the examples to the frontend owner for mock API checks. |
-| 3. Resume and deduplicate | Add a database-backed job runner and initialize `PostgresSaver`. Persist the accepted job, graph checkpoints and publication state separately. Connect the user's graph at the agreed runner boundary when ready. | Concurrent requests with the same key and content return one `thread_id` and leave one job. Reusing the key for a different payload returns a conflict. Stop the process after a known checkpoint, restart against the same DB and verify that the same thread resumes with a single record for the affected round. Check that the same job cannot be run concurrently by two workers. |
-| 4. Connect external tools | Connect Google Drive, compensation and Notion through their MCP adapters. Pin applicable policy and role prompt versions for each run. Pass the run context to kssk3’s runner, which owns Langfuse prompt lookup and trace emission. | Read a synthetic PDF from test Drive, get a versioned compensation result, and read back the generated page in test Notion. Check the corresponding sanitized trace and run the publication-response-loss case described below. Record actual protocol versions, tool names and confirmed read/write permissions. |
-| 5. Complete the B comparison handoff | Run the first project case: the candidate meets the technical requirements and asks above the compensation band. Give both comparison paths the same evidence, settings and initial reviews. Use a fake publisher for the comparison. | A case record with the input and version IDs, initial reviews, what changed during peer review or reconciliation, the final branch, and the evidence behind it. Record runs using fixed responses, the real model and live external services as separate evidence. |
+| 1. 역할과 연결 계약 합의 | 프로젝트 계획과 인계서를 바탕으로 JSON 필드 이름, 검증·오류 응답, 요청 키 적용 범위, 심사 기록 조회 권한, 반복 조회로 확인할 상태를 맞춘다. 그래프 입력, `thread_id`, 진행·최종 상태, 오류의 의미는 kssk3와 합의한다. | 접수 완료, 처리 중, 보류, 실패, 발행 완료에 대한 공통 요청·응답 예시를 마련한다. 심사 기록이 없거나 조회 권한이 없을 때의 API 응답을 정한다. |
+| 2. 최소 서버 흐름 구현 | 모의 그래프 실행기와 별도 테스트용 PostgreSQL 데이터베이스로 Fastify를 시작한다. 설정과 JSON을 검증하고, `POST /v1/candidate/screen` 요청을 저장한 뒤 `202`를 반환하며, `GET /v1/candidate/{thread_id}/dossier`로 조회할 수 있게 한다. 판정과 질문 3개를 반환하는 합성 사례 한 건부터 시작한다. | 정상적으로 접수된 POST 1건과 같은 `thread_id`에 대한 GET 응답을 공통 JSON 예시 및 저장된 작업과 대조한다. 잘못된 입력, 조회 권한, 데이터베이스에 연결할 수 없는 상황을 확인한다. 프런트엔드 담당에게 모의 API 검사에 사용할 예시를 넘긴다. |
+| 3. 실행 재개와 중복 방지 | 데이터베이스에 연결되는 작업 실행기를 추가하고 `PostgresSaver`를 초기화한다. 접수한 작업, 그래프 체크포인트, 발행 상태를 따로 저장한다. 준비되면 합의한 실행기 인터페이스에 사용자가 작성한 그래프를 연결한다. | 키와 내용이 같은 동시 요청은 하나의 `thread_id`를 반환하고 작업도 1건만 남긴다. 키가 같아도 요청 내용이 다르면 충돌 응답을 반환한다. 확인한 체크포인트 뒤에 프로세스를 중지하고 같은 데이터베이스에 연결해 다시 시작했을 때, 같은 스레드가 재개되고 해당 라운드의 기록은 1건만 남는지 본다. 두 작업 프로세스가 같은 작업을 동시에 실행할 수 없는지도 확인한다. |
+| 4. 외부 도구 연결 | 각 MCP 어댑터로 Google Drive, 처우 조회 도구, Notion을 연결한다. 실행마다 적용할 정책과 역할별 프롬프트의 버전을 고정한다. 실행 정보를 kssk3가 작성한 실행기에 전달하고, 실행기가 Langfuse 프롬프트 조회와 추적 기록 전송을 담당한다. | 테스트용 Drive에서 합성 PDF를 읽고, 버전이 명시된 처우 조회 결과를 받은 뒤, 테스트용 Notion에서 생성한 페이지를 다시 읽는다. 해당 실행의 민감정보를 제거한 추적 기록을 확인하고 아래의 발행 응답 유실 사례도 시험한다. 실제 프로토콜 버전과 도구 이름, 확인한 읽기·쓰기 권한을 기록한다. |
+| 5. B안 비교 결과 인계 | 프로젝트의 첫 사례를 실행한다. 지원자는 기술 요건을 충족하며 희망 연봉은 처우 상한을 넘는다. 두 비교 경로에 같은 근거, 설정, 초기 평가를 사용한다. 비교 실험의 발행에는 모의 발행기를 쓴다. | 입력과 버전 ID, 초기 평가, 교차 검토나 재심의 중 바뀐 점, 마지막 분기와 그 근거를 사례 기록에 담는다. 고정 응답, 실제 모델, 실제 외부 서비스를 사용한 실행 결과는 각각 따로 기록한다. |
 
-### Failure and recovery cases
+### 실패와 복구 사례
 
-- **Duplicate intake.** Propose an atomic insert guarded by a database uniqueness constraint on the agreed request-key scope. Compare the validated request with the original on replay. The DB constraints prevent two simultaneous requests from both creating a job. A persisted queued job enables recovery if the process exits after intake and before execution.
-- **Checkpoint restart.** Each runner claims a job from PostgreSQL before invoking the graph and prevents overlapping execution for the same thread. Confirm with kssk3 which checkpoint is resumable and how replayed work avoids duplicating round IDs. Run one restart before execution and one after a known checkpoint. A successful PostgreSQL connection alone proves connectivity.
-- **Publication response lost.** Use the agreed `thread_id` and decision-version key, with one local publication attempt in flight per key. If Notion may have created a card, look up that key and reuse the confirmed page ID and URL. Keep the attempt pending if lookup cannot establish what happened. Verify the case with a simulated lost response and record the actual lookup behavior in test Notion before claiming duplicate protection across a retry. Keep the saved decision available when publication is pending or failed.
-- **Held or incomplete evidence.** The current plan proposes `needs_review` after two unsuccessful reconciliation attempts and zero final Notion cards. The compensation adapter preserves `unknown` and its reason for missing pay or unavailable policy. Confirm the held-publication rule as part of the shared contract. Test that a technical tool retry does not add a reconciliation round.
+- **중복 접수.** 합의한 요청 키 범위에 데이터베이스의 고유 제약을 두고, 작업을 한 번의 원자적 삽입으로 저장하는 방식을 제안한다. 같은 요청이 다시 들어오면 검증된 내용을 최초 요청과 대조한다. 이 제약으로 동시 요청 두 건이 각각 작업을 만드는 일을 막는다. 접수 뒤 실행 전에 프로세스가 종료돼도 대기 작업을 저장해 두면 복구할 수 있다.
+- **체크포인트에서 재시작.** 각 실행기는 그래프를 호출하기 전에 PostgreSQL에서 작업의 실행 권한을 확보해 같은 스레드의 실행이 겹치지 않게 한다. 어느 체크포인트에서 이어갈 수 있고, 재개한 작업이 라운드 ID를 중복 생성하지 않으려면 어떻게 해야 하는지 kssk3와 확인한다. 실행 직전과 확인한 체크포인트 직후에 각각 한 번씩 재시작한다. PostgreSQL 접속 성공으로 확인할 수 있는 범위는 연결 여부까지다.
+- **발행 응답 유실.** 합의한 `thread_id`와 판정 버전 키를 사용하고, 같은 키에 대해 진행 중인 로컬 발행 시도는 한 건으로 제한한다. Notion에 카드가 만들어졌을 가능성이 있으면 해당 키로 조회해 존재가 확인된 페이지 ID와 URL을 재사용한다. 조회 결과로 생성 여부를 판단할 수 없으면 발행 시도를 대기 상태로 둔다. 응답이 유실되는 상황을 모의로 재현하고 테스트용 Notion에서 실제 조회 결과를 기록한 뒤 재시도에서 중복이 방지되는지 판단한다. 발행이 대기 중이거나 실패해도 저장된 판정은 조회할 수 있어야 한다.
+- **보류 또는 근거 부족.** 현재 계획은 재심의 2회로도 해결되지 않으면 `needs_review`로 끝내고 최종 Notion 카드를 만들지 않는 방식을 제안한다. 희망 연봉이 없거나 정책을 조회할 수 없으면 처우 어댑터는 `unknown`과 그 이유를 남긴다. 보류 건의 발행 규칙을 공통 계약에서 확정한다. 도구 호출 오류로 재시도해도 재심의 횟수가 늘지 않는지 시험한다.
 
-## Branches, integration and cleanup
+<a name="branches-integration-and-cleanup"></a>
 
-1. Current checkout at planning time: `main` at `b566928`, with the Markdown under `docs/` untracked. Agree the shared contract and make its approved version available in a common Git base before creating implementation worktrees. Untracked files will not follow a branch into a new worktree.
-2. Propose `feat/backend-server` for the server. When graph and server work overlaps, propose `feat/backend-graph` for kssk3 in a separate worktree and agree who edits shared backend configuration and the lockfile. Keep the fake runner in the server scope and integrate it before wiring the user-authored graph. Project-wide branch names and the integration branch remain team decisions.
-3. Check each proposed merge against the current integration-branch tip before merging. Use a merge preview to detect content conflicts, then inspect the contract examples and shared configuration. On the integrated candidate, rerun the affected checks for server build and tests, HTTP consumer compatibility, and the synthetic graph/API path. When external adapters or storage are involved, check the relevant real service or restart case in its test environment. Record the tested commit and the outcome.
-4. After integration, confirm the task branch's work is in the integration branch and its worktree has no unpublished changes or files to retain. Remove that task worktree without forcing removal. Check the worktree list again and record the integrated commit. Branch deletion follows a separate team decision.
+## 브랜치 관리·통합·정리
 
-## Open contract decisions
+1. 계획을 작성할 당시 작업 트리는 `main`의 `b566928`에 있었고 `docs/` 아래 Markdown 파일은 Git에서 추적하지 않았다. 구현용 작업 트리를 만들기 전에 공통 계약을 합의하고, 승인본을 공통 Git 기준 커밋에 반영한다. Git이 추적하지 않는 파일은 새 작업 트리로 복사되지 않는다.
+2. 서버 작업 브랜치로 `feat/backend-server`를 제안한다. 그래프와 서버를 동시에 수정할 때는 kssk3가 별도 작업 트리에서 `feat/backend-graph`를 사용하도록 제안하고, 공용 백엔드 설정과 잠금 파일을 누가 수정할지 합의한다. 모의 실행기는 서버 담당 범위에 두고 사용자 작성 그래프를 연결하기 전에 통합한다. 프로젝트 전체의 브랜치 이름과 통합 브랜치는 팀이 결정한다.
+3. 병합 제안은 통합 브랜치의 최신 커밋을 기준으로 확인한다. 병합 미리보기로 파일 내용의 충돌을 찾고, 계약 예시와 공유 설정을 살핀다. 통합 후보에서 서버 빌드·테스트, HTTP를 호출하는 쪽과의 호환성, 합성 사례의 그래프·API 경로에 해당하는 검사를 다시 실행한다. 외부 어댑터나 저장소가 관련되면 시험 환경에서 해당 실제 서비스의 동작이나 재시작 사례를 확인한다. 검사한 커밋과 결과를 기록한다.
+4. 통합 뒤 작업 브랜치의 변경이 통합 브랜치에 들어갔는지, 작업 트리에 아직 공유하지 않은 변경이나 보존할 파일이 남아 있지 않은지 확인한다. 그 작업 트리는 강제 옵션 없이 제거한다. 작업 트리 목록을 다시 확인하고 통합한 커밋을 기록한다. 브랜치 삭제는 팀에서 따로 결정한다.
 
-- Request key scope, exact JSON fields, authorization and error codes for intake and dossier lookup.
-- Which graph fields the API exposes and how progress, a completed decision and an unconfirmed publication are represented.
-- Whether a held case creates a distinct Notion card. The current project plan holds it in PostgreSQL.
-- Exact versions and permissions of external tools, including whether the test Notion connection can reliably locate a page by its publication key.
+## 아직 결정할 계약 항목
 
-Only local documentation and repository state were inspected during planning. All implementation checks and external service checks are pending.
+- 접수와 심사 기록 조회에 적용할 요청 키의 범위, 정확한 JSON 필드, 권한 확인 방식, 오류 코드.
+- API에서 공개할 그래프 상태 필드와 진행 상황, 확정된 판정, 확인되지 않은 발행의 표현 방식.
+- 보류 건을 별도 Notion 카드로 만들지 여부. 현재 프로젝트 계획은 PostgreSQL에 보류 상태를 저장한다.
+- 외부 도구의 정확한 버전과 권한. 테스트용 Notion에서 발행 키로 페이지를 안정적으로 찾을 수 있는지도 확인한다.
 
-## Stage 2 implementation and local checks
+실제 외부 서비스 호출과 서버 재시작 뒤 실제 그래프가 재개되는 동작은 시험 결과가 더 필요하다.
 
-From `backend/`, run `npm ci && npm run build && npm test`. Tests start Fastify on a loopback port and run a native PostgreSQL 17 instance in a temporary directory under a non-root user. They require a supported native test platform, create their own `screening_test` database, and clean up the instance afterwards. For the shared examples, set `HR_HTTP_FIXTURE` and `HR_RUNNER_FIXTURE` to the paths of `http.v1.json` and `graph-runner.v1.json` and rerun `npm test`. The exact HTTP comparison covers the implemented provisional cases. The runner example verifies the completed state and three-question contract.
+## 모의 서버와 로컬 검사
 
-To start the synthetic API against an existing separate test database, set the variables in `.env.example` and run `npm start`. The server requires a loopback `DATABASE_URL` with a database name ending in `_test`, and `HR_SYNTHETIC_TOKEN` with at least 32 hex characters. Send the token as `Authorization: Bearer <token>`. The API binds only to `127.0.0.1` and creates its test jobs table at startup.
+`backend/`에서 `npm ci && npm test`를 실행한다. 이 명령은 TypeScript를 빌드하고 그래프와 서버 테스트를 모두 실행한다. 서버 테스트는 루프백 포트에서 Fastify를 시작하고 루트 권한이 없는 사용자로 임시 디렉터리에서 네이티브 PostgreSQL 17 인스턴스를 실행한다. 이 방식의 실행을 지원하는 테스트 환경이 필요하다. 각 실행에서 테스트용 `screening_test` 데이터베이스를 만들고 종료 후 인스턴스를 정리한다. 공통 예시도 확인하려면 `HR_HTTP_FIXTURE`와 `HR_RUNNER_FIXTURE`를 각각 `http.v1.json`과 `graph-runner.v1.json`의 경로로 설정하고 `npm test`를 다시 실행한다. HTTP 응답은 잠정 계약 예시 중 구현된 사례를 기준으로 정확히 대조한다. 실행기 예시는 완료 상태와 질문 3개 계약을 검증한다.
 
-The synthetic slice uses the request body fields and error envelopes from the provisional examples. It scopes idempotency to the authenticated test identity. The sample authorization adapter, request key placement, and 403/404 distinction leave the operational decisions open. The in-process fake runner completes new jobs without publication. Processing after a process restart, checkpoints, production authorization, and real graph behavior are separate steps.
+이미 만들어 둔 별도의 테스트 데이터베이스로 모의 API를 시작하려면 `.env.example`의 변수를 설정하고 `npm start`를 실행한다. 서버는 루프백 주소로 지정한 `DATABASE_URL`을 요구하며, 데이터베이스 이름은 `_test`로 끝나야 한다. `HR_SYNTHETIC_TOKEN`은 16진수 문자 32개 이상이어야 한다. 토큰은 `Authorization: Bearer <token>`으로 보낸다. API는 `127.0.0.1`에서만 요청을 받고 시작할 때 테스트용 작업 테이블을 만든다.
+
+모의 서버는 잠정 예시의 요청 본문 필드와 오류 응답 형식을 사용한다. 같은 요청을 반복해도 작업이 중복 생성되지 않는 범위는 인증된 테스트 사용자 단위다. 예시 권한 어댑터, 요청 키의 위치, 403과 404의 구분은 운영 계약에서 더 결정해야 한다. 서버 프로세스 안의 모의 실행기는 발행 없이 새 작업을 완료한다. 프로세스 재시작 후 처리, 체크포인트, 운영 권한 확인, 실제 그래프 동작은 별도 단계에서 다룬다.

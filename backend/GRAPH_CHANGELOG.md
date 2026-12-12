@@ -2,6 +2,14 @@
 
 `backend/src/graph/`, `backend/src/prompts/`, `backend/test/graph/`에서 바뀐 내용과 그 이유를 날짜순으로 적는다. 단계별 목표와 완료 기준은 [로드맵](ROADMAP.md)에 있다.
 
+## 2026-12-12 · 5단계 비교·6단계 실행기 반영, 브랜치를 `main` 하나로 정리
+
+- 5단계: `buildIndependent`(독립 평가 1회 뒤 발행 또는 보류)와 `makeComparisonDeps`를 추가했다. `c3b`는 두 경로 모두 보류(재심의 0회 대 2회), `c3a`는 재심의에서 예외 조항을 얻은 협업 경로만 합의·발행한다.
+- 6단계: `src/graph/runner.ts`의 `createScreeningRunner`(시작·조회·재개). 발행 실패 뒤 같은 `thread_id`로 발행부터 재개하고 카드는 1건만 생긴다. 새 `MemorySaver`에서는 같은 스레드가 비어 있다.
+- 4A-⑥: `step4a-live.study.test.ts` 작성. `RUN_LANGFUSE_STUDY=1`일 때만 실행된다.
+- 서버(Earth): `HR_LANGFUSE_TRACING=1`이면 합성 심사 실행을 Langfuse에 기록한다(`src/graph/index.ts`, `tracing.ts`, `server/main.ts`).
+- 검사: `npm test` 빌드 통과, 그래프 44 통과·1 건너뜀, 서버 55/55. `dev` 브랜치는 삭제하고 `main`만 남겼다.
+
 ## 2026-12-10 · PR #11 병합, 4A 로컬 기준 확정
 
 [PR #11](https://github.com/kssk3/HR-Langgraph-project/pull/11)이 `main` `7b4d866`에 병합됐다.

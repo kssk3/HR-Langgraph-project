@@ -19,8 +19,10 @@ export type RunTags = {
 };
 
 type TracedStep = "verification" | "peer_review";
+type TracingDestination = { publicKey: string; secretKey: string; baseUrl: string };
+const SYNTHETIC_SPAN = "run-synthetic-screening";
 
-export function startTracing() {
+export function startTracing(syntheticDestination?: TracingDestination) {
     if (sdk) return;
 
     // The SDK can merge ambient collector config even with an explicit Langfuse destination.
@@ -35,20 +37,23 @@ export function startTracing() {
 
     // The exercise process shares this logger with the SDK's asynchronous exporter.
     getGlobalLogger().setLevel(LogLevel.NONE);
+    const allowedNames = syntheticDestination
+        ? [SYNTHETIC_SPAN]
+        : ["verification", "peer_review"];
     const runtime = new NodeSDK({
-        serviceName: "screening-graph-4a",
+        serviceName: syntheticDestination ? "hr-screening-api" : "screening-graph-4a",
         autoDetectResources: false,
         logRecordProcessors: [],
         metricReaders: [],
         spanProcessors: [
             new LangfuseSpanProcessor({
-                environment: "screening-graph",
+                ...syntheticDestination,
+                environment: syntheticDestination ? "hr-synthetic" : "screening-graph",
                 release: "",
                 mediaUploadEnabled: false,
                 shouldExportSpan: ({ otelSpan }) =>
                     otelSpan.instrumentationScope.name === "langfuse-sdk" &&
-                    (otelSpan.name === "verification" ||
-                        otelSpan.name === "peer_review"),
+                    allowedNames.includes(otelSpan.name),
             }),
         ],
     });
@@ -61,6 +66,38 @@ export async function finishTracing() {
         await sdk?.shutdown();
     } finally {
         sdk = undefined;
+    }
+}
+
+export async function recordSyntheticScreening<T>(work: () => Promise<T>): Promise<T> {
+    if (!sdk) return work();
+
+    let span;
+    try {
+        span = context.with(ROOT_CONTEXT, () =>
+            startObservation(SYNTHETIC_SPAN, { metadata: { mode: "synthetic" } }),
+        );
+    } catch {
+        return work();
+    }
+
+    let completed = false;
+    try {
+        const result = await work();
+        completed = true;
+        return result;
+    } finally {
+        try {
+            try {
+                span.update(completed
+                    ? { output: { code: "complete" } }
+                    : { level: "ERROR", statusMessage: "screening_failed", output: { code: "failed" } });
+            } finally {
+                span.end();
+            }
+        } catch {
+            // The optional observer must not change the runner's outcome.
+        }
     }
 }
 

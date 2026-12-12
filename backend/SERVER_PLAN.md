@@ -53,3 +53,11 @@
 이미 만들어 둔 별도의 테스트 데이터베이스로 모의 API를 시작하려면 `.env.example`의 변수를 설정하고 `npm start`를 실행한다. 서버는 루프백 주소로 지정한 `DATABASE_URL`을 요구하며, 데이터베이스 이름은 `_test`로 끝나야 한다. `HR_SYNTHETIC_TOKEN`은 16진수 문자 32개 이상이어야 한다. 토큰은 `Authorization: Bearer <token>`으로 보낸다. API는 `127.0.0.1`에서만 요청을 받고 시작할 때 테스트용 작업 테이블을 만든다.
 
 모의 서버는 잠정 예시의 요청 본문 필드와 오류 응답 형식을 사용한다. 같은 요청을 반복해도 작업이 중복 생성되지 않는 범위는 인증된 테스트 사용자 단위다. 예시 권한 어댑터, 요청 키의 위치, 403과 404의 구분은 운영 계약에서 더 결정해야 한다. 서버 프로세스 안의 모의 실행기는 발행 없이 새 작업을 완료한다. 프로세스 재시작 후 처리, 체크포인트, 운영 권한 확인, 실제 그래프 동작은 별도 단계에서 다룬다.
+
+### 합성 심사 실행의 Langfuse 추적
+
+테스트용 PostgreSQL과 모의 서버 설정을 준비한 상태에서 `HR_LANGFUSE_TRACING=1`, `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`를 서버 프로세스에 전달한다. [설정 예시](.env.example)의 기본값은 추적 끔이다. Cloud를 사용할 때는 프로젝트의 리전에 맞는 HTTPS 주소를 쓴다.
+
+`POST /v1/candidate/screen`으로 새 합성 심사를 접수하고 `GET /v1/candidate/{thread_id}/dossier`가 `completed`를 반환하면 서버를 정상 종료한다. 종료 과정에서 전송 대기 중인 추적을 내보낸다. Langfuse에서 환경 `hr-synthetic`과 이름 `run-synthetic-screening`으로 찾아 실행 시간과 결과 코드를 확인한다.
+
+이 기록의 범위는 **모의 실행기 호출**이다. 문서 ID, 이력서·질문 본문, 사용자 식별자, 원본 오류 메시지는 수집하지 않는다. 접수와 조회 결과는 PostgreSQL에서 확인한다. 실제 LangGraph·모델 단계 검증은 [로드맵의 Langfuse 실습](ROADMAP.md#step-4a-6)에서 이어간다.

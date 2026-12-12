@@ -5,8 +5,13 @@ import { context, ROOT_CONTEXT } from "@opentelemetry/api";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import type { Pins } from "./types.js";
 
+// 실습 프로세스 시작 시 한 번 호출한다. 호출하지 않으면 기록은 아무 데도 전송되지 않는다(no-op).
+let sdk: NodeSDK | undefined;
+
+// 추적에 보내는 값은 이것뿐이다.
+// 그래프 상태(이력서 원문 연락처)는 넘기지 않는다.
 export type RunTags = {
-    runId: string;
+    runId: string; // 합성 사례에 발급한 가명 ID
     mode: "independent" | "peer";
     model: string;
     rubricVersion: string;
@@ -14,8 +19,6 @@ export type RunTags = {
 };
 
 type TracedStep = "verification" | "peer_review";
-
-let sdk: NodeSDK | undefined;
 
 export function startTracing() {
     if (sdk) return;
@@ -25,7 +28,9 @@ export function startTracing() {
         .filter((name) => name.toUpperCase().startsWith("OTEL_"))
         .sort();
     if (ambientSettings.length > 0) {
-        throw new Error(`Langfuse tracing requires an environment without OpenTelemetry settings: ${ambientSettings.join(", ")}`);
+        throw new Error(
+            `Langfuse tracing requires an environment without OpenTelemetry settings: ${ambientSettings.join(", ")}`,
+        );
     }
 
     // The exercise process shares this logger with the SDK's asynchronous exporter.
@@ -42,7 +47,8 @@ export function startTracing() {
                 mediaUploadEnabled: false,
                 shouldExportSpan: ({ otelSpan }) =>
                     otelSpan.instrumentationScope.name === "langfuse-sdk" &&
-                    (otelSpan.name === "verification" || otelSpan.name === "peer_review"),
+                    (otelSpan.name === "verification" ||
+                        otelSpan.name === "peer_review"),
             }),
         ],
     });
@@ -66,20 +72,24 @@ export async function recordStep<T>(
 ): Promise<T> {
     if (!sdk) return work();
 
-    const span = context.with(ROOT_CONTEXT, () => startObservation(step, {
-        metadata: {
-            runId: tags.runId,
-            mode: tags.mode,
-            model: tags.model,
-            rubricVersion: tags.rubricVersion,
-            techVersion: tags.pins.tech,
-            hrVersion: tags.pins.hr,
-        },
-    }));
+    const span = context.with(ROOT_CONTEXT, () =>
+        startObservation(step, {
+            metadata: {
+                runId: tags.runId,
+                mode: tags.mode,
+                model: tags.model,
+                rubricVersion: tags.rubricVersion,
+                techVersion: tags.pins.tech,
+                hrVersion: tags.pins.hr,
+            },
+        }),
+    );
     try {
         const result = await work();
         const { code, tokens } = summary(result);
-        span.update({ output: { code, ...(tokens === undefined ? {} : { tokens }) } });
+        span.update({
+            output: { code, ...(tokens === undefined ? {} : { tokens }) },
+        });
         return result;
     } catch (error) {
         span.update({ level: "ERROR", statusMessage: "step_failed" });

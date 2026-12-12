@@ -5,10 +5,15 @@ import type { PromptSource } from "./source.js";
 import { toReview } from "./toReview.js";
 
 function createReviewModel(model: string) {
-    return new ChatOpenAI({ model, temperature: 0 }).withStructuredOutput(ReviewSchema);
+    return new ChatOpenAI({ model, temperature: 0 }).withStructuredOutput(
+        ReviewSchema,
+    );
 }
 
-export function makeLiveDraftReview(source: PromptSource, model: string): Deps["draftReview"] {
+export function makeLiveDraftReview(
+    source: PromptSource,
+    model: string,
+): Deps["draftReview"] {
     let reviewer: ReturnType<typeof createReviewModel> | undefined;
 
     return async (who, facts, band, round, pins) => {

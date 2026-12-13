@@ -310,9 +310,20 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
     };
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
     const runner = await openScreeningRunner(process.env.DATABASE_URL, deps);
+    const run = makeGraphScreening(runner, 'v1', mapResult);
+    const log = { info() {}, warn() {}, error() {} };
     try {
-      await processNextScreening(pool, { info() {}, error() {} },
-        makeGraphScreening(runner, 'v1', mapResult), work => work());
+      // A database that has just restarted can refuse the first checkpoint read; the
+      // worker then schedules a retry, so keep polling as the real worker loop does.
+      for (let attempt = 0; attempt < 40; attempt++) {
+        await processNextScreening(pool, log, run, work => work(), { limit: 5, baseDelayMs: 50 });
+        if (mode === 'pause') break;
+        const { rows } = await pool.query(
+          'SELECT completed_result IS NOT NULL OR execution_failed AS done FROM screening_jobs WHERE thread_id = $1',
+          [process.env.THREAD_ID]);
+        if (rows[0]?.done) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
     } finally {
       await runner.close();
       await pool.end();
@@ -320,7 +331,7 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
   `;
   function spawnWorker(mode) {
     const child = spawn(process.execPath, ['--input-type=module', '-e', script, mode], {
-      cwd: backend, env: { DATABASE_URL: databaseUrl }, timeout: 8000, killSignal: 'SIGKILL',
+      cwd: backend, env: { DATABASE_URL: databaseUrl, THREAD_ID: threadId }, timeout: 8000, killSignal: 'SIGKILL',
     });
     const closed = once(child, 'close');
     let output = '';
@@ -494,7 +505,15 @@ test('stops a graph run at its next checkpoint once the job claim is lost', { ti
   t.after(() => releasePublish());
 
   await publishing;
-  const written = await checkpointRows(pool, threadId);
+  // LangGraph stores the previous step's checkpoint in the background while publish
+  // runs. Wait until those writes settle, so only writes after the abort can differ.
+  let written = await checkpointRows(pool, threadId);
+  for (let stable = 0; stable < 5;) {
+    await delay(40);
+    const now = await checkpointRows(pool, threadId);
+    stable = now === written ? stable + 1 : 0;
+    written = now;
+  }
   await pool.query(
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
      WHERE pid <> pg_backend_pid() AND query LIKE '%FOR UPDATE SKIP LOCKED%'`);

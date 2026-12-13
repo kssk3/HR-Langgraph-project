@@ -3,11 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import type { CardKind, CardRef } from '../adapters/card-publisher.js';
+import type { CardKind, CardRef } from '../contracts/index.js';
 import {
   cardReference, heldScreening, recordedApproval, type HeldScreening, type RecordedApproval,
-} from '../server/approval-contracts.js';
-import { completedScreening, type CompletedScreening, type IntakeRequest } from '../server/contracts.js';
+} from '../contracts/index.js';
+import { completedScreening, type CompletedScreening, type IntakeRequest } from '../contracts/index.js';
 
 const savedDossier = z.object({
   thread_id: z.uuid(),
@@ -37,22 +37,35 @@ const cardDeliveryColumns = {
 };
 
 export async function migrateScreeningJobs(pool: Pool) {
-  for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql', '003_screening_execution_failure.sql']) {
-    const migration = new URL(`../../migrations/${name}`, import.meta.url);
-    await pool.query(await readFile(migration, 'utf8'));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(40931, 1)');
+    for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql',
+      '003_screening_execution_failure.sql', '004_screening_request_id.sql',
+      '005_screening_checkpoint_retry.sql']) {
+      const migration = new URL(`../../migrations/${name}`, import.meta.url);
+      await client.query(await readFile(migration, 'utf8'));
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
-export function screeningJobs(pool: Pool) {
+export function screeningJobs(pool: Pick<Pool, 'query'>) {
   return {
-    async accept(owner: string, input: IntakeRequest) {
+    async accept(owner: string, input: IntakeRequest, requestId?: string) {
       const threadId = randomUUID();
       const inserted = await pool.query(
-        `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role, intake_request_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (owner_id, idempotency_key) DO NOTHING
          RETURNING thread_id`,
-        [threadId, owner, input.idempotency_key, input.drive_file_id, input.role],
+        [threadId, owner, input.idempotency_key, input.drive_file_id, input.role, requestId ?? null],
       );
       return inserted.rowCount === 1 ? threadId : null;
     },
@@ -73,14 +86,15 @@ export function screeningJobs(pool: Pool) {
       );
     },
 
-    async markExecutionFailed(threadId: string) {
+    async markExecutionFailed(threadId: string, retry = true) {
       const saveFailure = () => pool.query(
         `UPDATE screening_jobs SET execution_failed = true
          WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
         [threadId],
       );
 
-      for (const retryDelayMs of [50, 100]) {
+      // Transaction callers retry the entire transaction after a rejected write.
+      for (const retryDelayMs of retry ? [50, 100] : []) {
         try {
           await saveFailure();
           return;
@@ -89,6 +103,23 @@ export function screeningJobs(pool: Pool) {
         }
       }
       await saveFailure();
+    },
+
+    /**
+     * Pushes the job back after a checkpoint storage error. Returns false once
+     * `limit` attempts have failed, so the caller can record a final failure.
+     */
+    async deferCheckpointRetry(threadId: string, limit: number, baseDelayMs: number) {
+      const result = await pool.query(
+        `UPDATE screening_jobs
+         SET checkpoint_failures = checkpoint_failures + 1,
+             retry_after = now() + LEAST(300000, $3::double precision * power(2, checkpoint_failures))
+               * interval '1 millisecond'
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL
+           AND NOT execution_failed AND checkpoint_failures + 1 < $2`,
+        [threadId, limit, baseDelayMs],
+      );
+      return result.rowCount === 1;
     },
 
     async approve(threadId: string, approval: RecordedApproval) {

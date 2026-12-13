@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CardPublisher, CardRef, ScreeningCard } from './card-publisher.js';
+import type { CardPublisher, CardRef, ScreeningCard } from '../contracts/index.js';
 
 const origin = 'https://api.notion.com/v1';
 const apiVersion = '2025-09-03';

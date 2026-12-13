@@ -28,6 +28,8 @@ export type PeerRound = {
     keptOrChanged: "kept" | "changed";
     becauseFactIds: string[];
     note: string;
+    review?: Review;
+    conflictId?: string | null;
 };
 
 export type Conflict = {

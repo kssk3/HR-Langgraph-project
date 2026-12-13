@@ -78,20 +78,39 @@ export const consensus = async (s: S): Promise<U> => {
     // 질문 3개: 근거 팩트 먼저, 모자라면 이전 라운드에서 열렸던 이견 주제로 채운다.
     // (합의 시점에는 두 검토에 열린 항목이 없으므로 기존 이견 주제만 남고,
     // 이 이견들은 아래 반환값에서 함께 닫힌다.)
-    const factQuestions = s.resumeFacts
-        .slice(0, 3)
-        .map((f) => `[${f.id}] ${f.text} - 구체적으로 설명해 주세요.`);
-    const topicQuestions = [...new Set(s.conflictReasons.map((c) => c.topic))]
-        .filter(
-            (topic) =>
-                topic !== VERDICT_TOPIC &&
-                topic !== QUESTIONS_TOPIC &&
-                topic !== GROUNDLESS_VERDICT_TOPIC,
+    const knownFactIds = new Set(s.resumeFacts.map(({ id }) => id));
+    const factQuestions = s.resumeFacts.slice(0, 3).map((fact) => ({
+        text: `[${fact.id}] ${fact.text} - 구체적으로 설명해 주세요.`,
+        evidenceIds: [fact.id],
+    }));
+
+    const conflictsByTopic = new Map<string, Set<string>>();
+    for (const { topic, factIds } of s.conflictReasons) {
+        if (
+            [VERDICT_TOPIC, QUESTIONS_TOPIC, GROUNDLESS_VERDICT_TOPIC].includes(
+                topic,
+            )
         )
-        .map((topic) => `[확인 필요] ${topic} - 구체적으로 설명해 주세요.`);
-    const interviewQuestions = [...factQuestions, ...topicQuestions].slice(
-        0,
-        3,
+            continue;
+        const evidenceIds = conflictsByTopic.get(topic) ?? new Set<string>();
+        for (const id of factIds) {
+            if (knownFactIds.has(id)) evidenceIds.add(id);
+        }
+        conflictsByTopic.set(topic, evidenceIds);
+    }
+
+    const topicQuestions = [...conflictsByTopic]
+        .filter(([, evidenceIds]) => evidenceIds.size > 0)
+        .map(([topic, evidenceIds]) => ({
+            text: `[확인 필요] ${topic} - 구체적으로 설명해 주세요.`,
+            evidenceIds: [...evidenceIds],
+        }));
+    const interviewQuestionsWithEvidence = [
+        ...factQuestions,
+        ...topicQuestions,
+    ].slice(0, 3);
+    const interviewQuestions = interviewQuestionsWithEvidence.map(
+        ({ text }) => text,
     );
 
     const resolvedAll = s.conflictReasons.map((c) => ({
@@ -119,6 +138,7 @@ export const consensus = async (s: S): Promise<U> => {
             reasons: [...t.reasons, ...h.reasons],
         },
         interviewQuestions,
+        interviewQuestionsWithEvidence,
     };
 };
 

@@ -1,6 +1,21 @@
 # 그래프 변경 기록
 
-`backend/src/graph/`, `backend/src/prompts/`, `backend/test/graph/`에서 바뀐 내용과 그 이유를 날짜순으로 적는다. 단계별 목표와 완료 기준은 [로드맵](ROADMAP.md)에 있다.
+`backend/src/graph/`, `backend/src/prompts/`, `backend/test/graph/`에서 바뀐 내용과 그 이유를 날짜순으로 적는다. 단계별 목표와 완료 기준은 [로드맵](../ROADMAP.md)에 있다.
+
+## 2026-12-13 · 그래프 결과를 API에 연결
+
+- [교차 검토](src/graph/subgraphs/peer.ts)의 역할별 기록에 해당 라운드의 판정과 진입 시 확인할 이견 ID를 저장한다. 마지막 판정을 모든 과거 라운드에 복사하면 재심의 전후 의견 변화가 사라지기 때문이다.
+- [첫 합의 테스트](test/graph/step5.compare.test.ts)는 질문 문장과 질문별 근거 ID를 두 경로 모두에서 확인한다. 전체 합성 관찰은 [6종 비교표](../docs/evaluation/synthetic-comparison.md)에 기록했다.
+
+## 2026-12-13 · 질문별 근거 ID와 5-1 파일 ID 확인
+
+- [그래프 상태](src/graph/state.ts)와 [합의 노드](src/graph/nodes.ts)가 `interviewQuestionsWithEvidence`를 저장한다. 질문 생성 시 사실 또는 이견에서 실제 근거 ID를 함께 가져오고, 기존 발행에 넘기는 문장 배열도 같은 목록에서 만든다. 이 구조를 서버 응답 변환에서 사용할 수 있다.
+- [비교 테스트](test/graph/step5.compare.test.ts)의 5-1은 두 경로에서 같은 `driveFileId`로 서류를 한 번씩 조회하는지 확인한다. 수정 후 원본 타입 검사와 기존 비교 테스트 8개가 통과했다. 질문별 근거 단언의 통과 결과는 임시 복사본 기준이다.
+
+## 2026-12-13 · 5-3 비교와 PostgreSQL 재개 확인
+
+- [5-3 비교 테스트](test/graph/step5.compare.test.ts)는 금액 누락과 정책 조회 실패에서 조회 인자, `unknown` 판정 및 출처의 사유를 각각 확인한다. 판정이 같아도 이유를 보관하면 어떤 입력이나 정책을 확인할지 알 수 있다. 합성 비교 테스트 8개 통과.
+- [PostgreSQL 실행기](src/persistence/screening-runner.ts)는 저장된 스레드를 읽어 시작, 재개, 완료 조회를 고른다. 기존 채널 검증에서 앱 프로세스를 바꿔 발행 직전부터 재개했다. Fastify 요청 연결과 동시 실행권은 [남은 구현](../ROADMAP.md#study-fastify)에서 다룬다.
 
 ## 2026-12-12 · 5단계 비교·6단계 실행기 반영, 브랜치를 `main` 하나로 정리
 
@@ -10,13 +25,19 @@
 - 서버(Earth): `HR_LANGFUSE_TRACING=1`이면 합성 심사 실행을 Langfuse에 기록한다(`src/graph/index.ts`, `tracing.ts`, `server/main.ts`).
 - 검사: `npm test` 빌드 통과, 그래프 44 통과·1 건너뜀, 서버 55/55. `dev` 브랜치는 삭제하고 `main`만 남겼다.
 
+### 5단계 확장 · 현재 로컬 작업본의 비교 근거
+
+- [5-1 비교 테스트](test/graph/step5.compare.test.ts)의 기술 판단과 처우 판정은 따로 저장된다. 저장된 검증문을 보면 협업 경로는 희망 처우의 예외 가능성을 재확인할 이견으로 넘긴다.
+- 5-2는 이력서와 포트폴리오의 서로 다른 기간을 같은 사실의 출처로 남긴다. 두 경로에서 이견과 발행 차단을 함께 검사하므로 어느 근거가 후속 확인을 요구하는지 추적할 수 있다.
+- 5-1·5-2의 2026-12-12 모의 검사와 당시 입력만 작성돼 있던 5-3의 최신 상태는 [현행 로드맵](../ROADMAP.md#step-5-results)에 기록했다.
+
 ## 2026-12-10 · PR #11 병합, 4A 로컬 기준 확정
 
 [PR #11](https://github.com/kssk3/HR-Langgraph-project/pull/11)이 `main` `7b4d866`에 병합됐다.
 
 - 실행을 시작할 때 역할별 프롬프트 버전을 고정하고 재심의에서도 유지한다. Langfuse 프롬프트 조회, OpenAI 심사 어댑터와 단계 추적 코드가 들어갔다. 추적 전송은 합성값과 로컬 HTTP 수신기로 확인했다.
 - 처우 조회는 연간 원화 금액을 사용한다. `5,500만 원`은 `55,000,000`으로 전달하고, 금액이 모호한 사례는 기존 `unknown` 경로로 보낸다.
-- `npm test`가 TypeScript 빌드와 그래프·서버 검사를 실행한다. 남은 5단계 B안 비교와 6단계 실행기·복원 검증은 [로드맵](ROADMAP.md)에 따라 kssk3가 진행한다.
+- `npm test`가 TypeScript 빌드와 그래프·서버 검사를 실행한다. 남은 5단계 B안 비교와 6단계 실행기·복원 검증은 [로드맵](../ROADMAP.md)에 따라 kssk3가 진행한다.
 
 ## 2026-12-10 · 4A 착수 당시 기록
 

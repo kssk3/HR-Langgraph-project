@@ -1,9 +1,9 @@
-import type { CardKind, CardPublisher, CardRef, ScreeningCard } from '../adapters/card-publisher.js';
+import type { CardKind, CardPublisher, CardRef, ScreeningCard } from '../contracts/index.js';
 import type { SavedDossier, screeningJobs } from '../persistence/screening-jobs.js';
 import {
   cardReference, heldScreening, referencesKnownFacts, type AdminApprovalInput, type HeldScreening,
-} from './approval-contracts.js';
-import { dossier } from './contracts.js';
+} from '../contracts/index.js';
+import { dossier } from '../contracts/index.js';
 
 function approvalKey(threadId: string) {
   return `${threadId}:admin-review:v1`;

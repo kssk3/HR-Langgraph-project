@@ -3,11 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import type { CardKind, CardRef } from '../adapters/card-publisher.js';
+import type { CardKind, CardRef } from '../contracts/index.js';
 import {
   cardReference, heldScreening, recordedApproval, type HeldScreening, type RecordedApproval,
-} from '../server/approval-contracts.js';
-import { completedScreening, type CompletedScreening, type IntakeRequest } from '../server/contracts.js';
+} from '../contracts/index.js';
+import { completedScreening, type CompletedScreening, type IntakeRequest } from '../contracts/index.js';
 
 const savedDossier = z.object({
   thread_id: z.uuid(),

@@ -3,8 +3,8 @@ import type { Pool } from 'pg';
 import type { SyntheticJob } from '../adapters/fake-screening.js';
 import { screeningJobs } from '../persistence/screening-jobs.js';
 import { isCheckpointUnavailable, isClaimLost } from '../persistence/screening-runner.js';
-import type { HeldScreening } from './approval-contracts.js';
-import type { CompletedScreening } from './contracts.js';
+import type { HeldScreening } from '../contracts/index.js';
+import type { CompletedScreening } from '../contracts/index.js';
 import { runAndSave } from './run-and-save.js';
 
 type Runner = (job: SyntheticJob, claimSignal?: AbortSignal) => Promise<CompletedScreening | HeldScreening>;

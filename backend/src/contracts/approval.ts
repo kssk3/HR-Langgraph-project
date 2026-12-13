@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { intakeText } from './contracts.js';
+import { intakeText } from './screening.js';
 
 const identifier = intakeText.max(256);
 const description = intakeText.max(1500);

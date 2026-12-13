@@ -1,4 +1,4 @@
-import type { CompletedScreening } from '../server/contracts.js';
+import type { CompletedScreening } from '../contracts/index.js';
 
 export interface SyntheticJob {
   threadId: string;

@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import type { CardPublisher, CardRef } from "../../src/adapters/card-publisher";
+import type { CardPublisher, CardRef } from "../../src/contracts/index";
 
 export async function expectSameFinalCard(
     publisher: CardPublisher,

@@ -68,4 +68,7 @@
 - 완료는 `role: backend_developer`, 보류는 `role: synthetic_hold`를 접수한다. 같은 `thread_id`로 결과를 조회한다. 그래프의 모의 카드 발행은 API의 `publication.status: not_requested`로 표시된다.
 - 실제 로컬 처우 서버를 쓰려면 `mcp/`에서 `npm ci && npm run build && npm start`를 실행하고 Fastify에 `HR_COMPENSATION_MCP_URL=http://127.0.0.1:3100/mcp`를 전달한다. `backend`와 `backend_developer`는 같은 처우 정책을 읽는다. 직급 `mid`는 합성 실습용 값이다.
 - 저장 처리나 작업자 연결이 실패하면 결과가 저장되지 않은 행은 다시 선택할 수 있다. 실행 자체가 실패하고 실패 결과가 저장되면 다음 폴링에서 재실행하지 않는다.
-- Archify 엄격 검사는 기준 커밋에서도 나타난 `buildApp` 복잡도와 모듈 의존 순환 2건, 현재 작업본에서 추가로 나타난 프롬프트 모듈의 간접 의존 집중 1건을 보고했다. 파일 수준의 신규 순환은 보고되지 않았다. 현재 합성 실행은 실제 모델을 가져오지 않으며 의존 관계는 이전 OpenAI 어댑터 경로를 포함해 평가된다. 기준 파일은 변경하지 않았다.
+- Archify 엄격 검사 경고 3건(`buildApp` 복잡도, `adapters → server → adapters` 모듈 순환, 프롬프트 모듈 간접 의존 집중)을 해결해 검사가 통과한다(경고 0건, 정보성 항목만 남음).
+  - 순환 해소: 완료·보류·카드 계약을 `src/server/contracts.ts`, `src/server/approval-contracts.ts`, `src/adapters/card-publisher.ts`에서 `src/contracts/`(`screening.ts`, `approval.ts`, `card-publisher.ts`)로 옮기고 `src/contracts/index.ts` 하나로 가져온다. `persistence`가 `adapters`를 거치지 않게 되면서 프롬프트 모듈 집중 경고도 사라졌다.
+  - 복잡도: `buildApp`은 오류 처리·접수·조회·승인 라우트를 각각 등록 함수로 나눠 호출만 한다. 응답 코드와 문구는 그대로다.
+  - 기준 파일(`backend/analysis-baseline.json`)은 변경하지 않았다. 사라진 기준 항목 정리는 kssk3가 기준 파일을 다시 만들 때 함께 반영한다.

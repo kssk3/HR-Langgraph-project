@@ -143,7 +143,7 @@ CI=1 ./node_modules/.bin/vitest run test/graph/step5.compare.test.ts --reporter=
 
 <a id="study-fastify-start" name="study-fastify-start"></a>
 
-[그래프 결과 변환](backend/src/server/graph-result.ts)의 `mapResult`가 [완료 계약](backend/src/server/contracts.ts)과 [보류 계약](backend/src/server/approval-contracts.ts)을 검사합니다. 완료면 실제 근거가 연결된 질문 세 개를 반환하고, 보류면 저장된 근거를 가리키는 관리자 확인 요청을 만듭니다. [첫 합의 테스트](backend/test/graph/step5.compare.test.ts)는 각 질문의 근거 ID를 실제 자료와 대조합니다.
+[그래프 결과 변환](backend/src/server/graph-result.ts)의 `mapResult`가 [완료 계약](backend/src/contracts/screening.ts)과 [보류 계약](backend/src/contracts/approval.ts)을 검사합니다. 완료면 실제 근거가 연결된 질문 세 개를 반환하고, 보류면 저장된 근거를 가리키는 관리자 확인 요청을 만듭니다. [첫 합의 테스트](backend/test/graph/step5.compare.test.ts)는 각 질문의 근거 ID를 실제 자료와 대조합니다.
 
 [교차 검토](backend/src/graph/subgraphs/peer.ts)는 그때의 판정을 보존합니다. 서버는 같은 라운드의 기술·HR 기록을 한 쌍으로 묶습니다. 아직 이견이 없었던 첫 라운드의 `conflictId`는 `null`입니다. 서로 다른 문서 출처는 `sources`에 함께 남깁니다.
 

@@ -1,7 +1,7 @@
 import type { S } from '../graph/state.js';
 import type { PeerRound, Review } from '../graph/types.js';
-import { heldScreening, referencesKnownFacts } from './approval-contracts.js';
-import { completedScreening } from './contracts.js';
+import { heldScreening, referencesKnownFacts } from '../contracts/index.js';
+import { completedScreening } from '../contracts/index.js';
 
 const verdictCode = {
   pass: 'advance_to_interview',

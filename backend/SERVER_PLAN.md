@@ -52,7 +52,7 @@
 
 이미 만들어 둔 별도의 테스트 데이터베이스로 모의 API를 시작하려면 `.env.example`의 변수를 설정하고 `npm start`를 실행한다. 서버는 루프백 주소로 지정한 `DATABASE_URL`을 요구하며, 데이터베이스 이름은 `_test`로 끝나야 한다. `HR_SYNTHETIC_TOKEN`은 16진수 문자 32개 이상이어야 한다. 토큰은 `Authorization: Bearer <token>`으로 보낸다. API는 `127.0.0.1`에서만 요청을 받고 시작할 때 테스트용 작업 테이블을 만든다.
 
-모의 서버는 잠정 예시의 요청 본문 필드와 오류 응답 형식을 사용한다. 같은 요청을 반복해도 작업이 중복 생성되지 않는 범위는 인증된 테스트 사용자 단위다. 예시 권한 어댑터, 요청 키의 위치, 403과 404의 구분은 운영 계약에서 더 결정해야 한다. 서버 프로세스는 합성 의존성을 주입한 실제 그래프를 실행한다. POST가 저장한 작업을 워커가 가져가고, PostgreSQL 행 잠금으로 같은 스레드의 중복 실행을 막는다. 작업자 연결이 종료되면 체크포인트 이후부터 재개할 수 있다. 잠금 연결이 끊긴 원래 실행은 다음 체크포인트 읽기·쓰기에서 멈춰(`ClaimLostError`), 넘겨받은 워커만 스레드에 쓴다. 다만 이미 시작된 외부 호출 하나는 끝까지 진행될 수 있다. 체크포인트 저장소의 일시 오류는 심사 실패로 확정하지 않고 `checkpoint_failures`·`retry_after`로 간격을 늘리며 재시도하며(기본 5회, 1초부터 2배, 최대 5분), 한도를 넘거나 그래프 자체가 실패하면 `execution_failed`로 끝낸다 (`migrations/005_screening_checkpoint_retry.sql`). 실행 중 멈춘 채 연결이 살아 있는 워커를 넘겨받는 시간 기반 임대는 이 합성 서버의 범위 밖이다.
+모의 서버는 잠정 예시의 요청 본문 필드와 오류 응답 형식을 사용한다. 같은 요청을 반복해도 작업이 중복 생성되지 않는 범위는 인증된 테스트 사용자 단위다. 예시 권한 어댑터, 요청 키의 위치, 403과 404의 구분은 운영 계약에서 더 결정해야 한다. 서버 프로세스는 합성 의존성을 주입한 실제 그래프를 실행한다. POST가 저장한 작업을 워커가 가져가고, PostgreSQL 행 잠금으로 같은 스레드의 중복 실행을 막는다. 작업자 연결이 종료되면 체크포인트 이후부터 재개할 수 있다. 잠금 연결이 끊긴 원래 실행은 다음 체크포인트 읽기·쓰기에서 멈춰(`ClaimLostError`), 넘겨받은 워커만 스레드에 쓴다. 다만 이미 시작된 외부 호출 하나는 끝까지 진행될 수 있다. 체크포인트 저장소의 일시 오류는 심사 실패로 확정하지 않고 `checkpoint_failures`·`retry_after`로 간격을 늘리며 재시도하며(기본 5회, 1초부터 2배, 최대 5분), 한도를 넘거나 그래프 자체가 실패하면 `execution_failed`로 끝낸다 (`migrations/005_screening_checkpoint_retry.sql`). 이전 구현에서는 연결이 살아 있는 워커를 시간 기준으로 회수하지 않았다. 현재 동작은 아래 External synthetic trial 절의 실행 시간 제한을 참고한다.
 
 ### 합성 심사 실행의 Langfuse 추적
 
@@ -72,3 +72,42 @@
   - 순환 해소: 완료·보류·카드 계약을 `src/server/contracts.ts`, `src/server/approval-contracts.ts`, `src/adapters/card-publisher.ts`에서 `src/contracts/`(`screening.ts`, `approval.ts`, `card-publisher.ts`)로 옮기고 `src/contracts/index.ts` 하나로 가져온다. `persistence`가 `adapters`를 거치지 않게 되면서 프롬프트 모듈 집중 경고도 사라졌다.
   - 복잡도: `buildApp`은 오류 처리·접수·조회·승인 라우트를 각각 등록 함수로 나눠 호출만 한다. 응답 코드와 문구는 그대로다.
   - 기준 파일(`backend/analysis-baseline.json`)은 변경하지 않았다. 사라진 기준 항목 정리는 kssk3가 기준 파일을 다시 만들 때 함께 반영한다.
+
+## External synthetic trial
+
+The loopback server keeps its existing synthetic mode by default. With
+`HR_EXTERNAL_TRIAL=1`, it accepts only the configured synthetic Drive file.
+The trial uses Node 22.13 or newer, the existing local PostgreSQL test database
+guard, and the settings listed in [the environment template](.env.example).
+
+- Drive reads the explicitly listed PDF using a read-only test service account.
+  The parser keeps the PDF page and original text as evidence. It accepts text
+  PDFs up to 2 MiB and 10 pages and does not run OCR. An explicit `희망 연봉:`
+  line is retained for the existing KRW salary parser. If the local compensation
+  MCP is absent, the trial records the policy result as unknown.
+- Langfuse resolves the production-labelled `screen-tech` and `screen-hr`
+  text prompts, then renders their pinned versions for each draft. OpenAI uses
+  structured outputs for the draft and cross-review. Server tracing exports
+  a separate `run-external-trial` span containing only mode and outcome code.
+- The server saves the result before contacting Notion. A separate delivery
+  worker uses the stored request key to recover from lost create responses.
+  Once creation is claimed, a failed or inconclusive response permits lookup
+  only. If the page cannot be found, publication remains pending for manual
+  reconciliation. The trial administrator token is separate from the intake
+  token. It authorizes approvals only for trial dossiers.
+- The screening worker applies a 90-second attempt deadline. It cancels the
+  graph's storage access, waits for dispatched checkpoint operations, and
+  schedules a retry using the existing attempt budget. PostgreSQL also enforces
+  a 120-second idle-in-transaction limit on the job connection. Returning from
+  an in-flight external operation cannot restore an expired claim.
+
+Run the synthetic provider integration from `backend/` after building:
+
+```sh
+node --test --test-name-pattern='external trial|timed-out graph' test/server/tracing.test.mjs
+```
+
+These tests use actual Fastify, PDF parsing, graph checkpoints and PostgreSQL.
+Local HTTP stand-ins respond as OAuth, Drive, OpenAI, Langfuse and Notion,
+including an intentionally lost Notion create response. The fixture does
+not establish authentication or publication in a real provider account.

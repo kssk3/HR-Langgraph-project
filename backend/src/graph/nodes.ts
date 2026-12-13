@@ -9,6 +9,32 @@ export const MAX_RECHECKS = 2;
 const VERDICT_TOPIC = "verdict";
 const QUESTIONS_TOPIC = "interview-questions";
 
+const INTERVIEW_FOLLOW_UPS = [
+    {
+        cue: /\b(?:test(?:s|ed|ing)?|verif(?:y|ied|ication)|recover(?:ed|y))\b|테스트|검증|복구/iu,
+        question: "정상 동작을 확인하려면 어떤 상황을 재현하고, 어떤 결과를 성공 기준으로 삼겠나요?",
+    },
+    {
+        cue: /\b(?:retr(?:y|ies|ied|ying)|back[-\s]?off)\b|재시도|백오프/iu,
+        question: "이 사례에서 재시도 여부를 어떤 기준으로 판단했나요? 간격을 두었다면 어떻게 정했나요?",
+    },
+    {
+        cue: /\b(?:message[-\s]+queues?|architectures?|design(?:s|ed|ing)?)\b|메시지\s*큐|아키텍처|설계/iu,
+        question: "이 방식의 장점과 제약은 무엇인가요? 선택에 참여했다면 어떤 기준을 고려했나요?",
+    },
+];
+
+const GENERAL_FOLLOW_UPS = [
+    "이 항목에서 직접 맡은 부분이 있다면 무엇인가요?",
+    "이 항목과 관련해 내린 결정이 있다면 어떤 기준을 적용했나요?",
+    "이 항목에서 확인할 수 있었던 결과가 있다면 무엇인가요?",
+] as const;
+
+function factFollowUp(text: string, index: number): string {
+    const matched = INTERVIEW_FOLLOW_UPS.find(({ cue }) => cue.test(text));
+    return matched?.question ?? GENERAL_FOLLOW_UPS[index] ?? GENERAL_FOLLOW_UPS[0];
+}
+
 export const mainSupervisor =
     (deps: Deps) =>
     async (s: S): Promise<U> => {
@@ -79,8 +105,8 @@ export const consensus = async (s: S): Promise<U> => {
     // (합의 시점에는 두 검토에 열린 항목이 없으므로 기존 이견 주제만 남고,
     // 이 이견들은 아래 반환값에서 함께 닫힌다.)
     const knownFactIds = new Set(s.resumeFacts.map(({ id }) => id));
-    const factQuestions = s.resumeFacts.slice(0, 3).map((fact) => ({
-        text: `[${fact.id}] ${fact.text} - 구체적으로 설명해 주세요.`,
+    const factQuestions = s.resumeFacts.slice(0, 3).map((fact, index) => ({
+        text: `[${fact.id}] ${fact.text} - ${factFollowUp(fact.text, index)}`,
         evidenceIds: [fact.id],
     }));
 
@@ -102,7 +128,7 @@ export const consensus = async (s: S): Promise<U> => {
     const topicQuestions = [...conflictsByTopic]
         .filter(([, evidenceIds]) => evidenceIds.size > 0)
         .map(([topic, evidenceIds]) => ({
-            text: `[확인 필요] ${topic} - 구체적으로 설명해 주세요.`,
+            text: `[확인 필요] ${topic} - 이 내용을 확인할 수 있는 자료나 기록은 무엇인가요?`,
             evidenceIds: [...evidenceIds],
         }));
     const interviewQuestionsWithEvidence = [

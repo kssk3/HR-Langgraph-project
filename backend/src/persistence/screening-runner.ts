@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import type { Deps } from "../graph/deps.js";
+import { runWithExecutionSignal } from "../graph/execution.js";
 import { createScreeningRunner } from "../graph/runner.js";
 
 /** The checkpoint store could not be reached. The same job can be retried later. */
@@ -34,16 +35,40 @@ export const isCheckpointUnavailable = (error: unknown) =>
 export const isClaimLost = (error: unknown) => hasError(error, "ClaimLostError");
 
 // The claim signal of the run that is calling the saver. Graph calls inherit it.
-const claim = new AsyncLocalStorage<AbortSignal | undefined>();
+type ClaimScope = { signal: AbortSignal; operations: Set<Promise<unknown>> };
+const claim = new AsyncLocalStorage<ClaimScope>();
+
+async function runWithinClaim<T>(signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
+    if (!signal) return operation();
+    if (signal.aborted) throw new ClaimLostError(signal.reason);
+    const scope: ClaimScope = { signal, operations: new Set() };
+    let onAbort: () => void = () => {};
+    const stopped = new Promise<never>((_, reject) => {
+        onAbort = () => reject(new ClaimLostError(signal.reason));
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+        return await Promise.race([claim.run(scope, () => runWithExecutionSignal(signal, operation)), stopped]);
+    } finally {
+        signal.removeEventListener("abort", onAbort);
+        // Do not release the job lock while a dispatched checkpoint write can still finish.
+        await Promise.allSettled(scope.operations);
+    }
+}
 
 async function fenced<T>(operation: () => Promise<T>): Promise<T> {
-    const signal = claim.getStore();
+    const scope = claim.getStore();
+    const signal = scope?.signal;
     if (signal?.aborted) throw new ClaimLostError(signal.reason);
+    const pending = operation();
+    scope?.operations.add(pending);
     try {
-        return await operation();
+        return await pending;
     } catch (error) {
         if (signal?.aborted) throw new ClaimLostError(signal.reason);
         throw new CheckpointUnavailableError(error);
+    } finally {
+        scope?.operations.delete(pending);
     }
 }
 
@@ -114,7 +139,7 @@ export async function openScreeningRunner(
                 input: Parameters<typeof runner.start>[1],
                 claimSignal?: AbortSignal,
             ) {
-                return claim.run(claimSignal, async () => {
+                return runWithinClaim(claimSignal, async () => {
                     const snapshot = await runner.read(threadId);
                     if (!snapshot.values.caseId)
                         return runner.start(threadId, input);

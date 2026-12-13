@@ -21,8 +21,10 @@ export type RunTags = {
 type TracedStep = "verification" | "peer_review";
 type TracingDestination = { publicKey: string; secretKey: string; baseUrl: string };
 const SYNTHETIC_SPAN = "run-synthetic-screening";
+const TRIAL_SPAN = "run-external-trial";
+type ServerMode = "synthetic" | "external-trial";
 
-export function startTracing(syntheticDestination?: TracingDestination) {
+export function startTracing(syntheticDestination?: TracingDestination, serverMode: ServerMode = "synthetic") {
     if (sdk) return;
 
     // The SDK can merge ambient collector config even with an explicit Langfuse destination.
@@ -38,7 +40,7 @@ export function startTracing(syntheticDestination?: TracingDestination) {
     // The exercise process shares this logger with the SDK's asynchronous exporter.
     getGlobalLogger().setLevel(LogLevel.NONE);
     const allowedNames = syntheticDestination
-        ? [SYNTHETIC_SPAN]
+        ? [serverMode === "synthetic" ? SYNTHETIC_SPAN : TRIAL_SPAN]
         : ["verification", "peer_review"];
     const runtime = new NodeSDK({
         serviceName: syntheticDestination ? "hr-screening-api" : "screening-graph-4a",
@@ -48,7 +50,7 @@ export function startTracing(syntheticDestination?: TracingDestination) {
         spanProcessors: [
             new LangfuseSpanProcessor({
                 ...syntheticDestination,
-                environment: syntheticDestination ? "hr-synthetic" : "screening-graph",
+                environment: syntheticDestination ? `hr-${serverMode}` : "screening-graph",
                 release: "",
                 mediaUploadEnabled: false,
                 shouldExportSpan: ({ otelSpan }) =>
@@ -69,13 +71,19 @@ export async function finishTracing() {
     }
 }
 
-export async function recordSyntheticScreening<T>(work: (traceId?: string) => Promise<T>): Promise<T> {
+export function recordSyntheticScreening<T>(work: (traceId?: string) => Promise<T>): Promise<T> {
+    return recordServerScreening(work, "synthetic");
+}
+
+export async function recordServerScreening<T>(
+    work: (traceId?: string) => Promise<T>, mode: ServerMode,
+): Promise<T> {
     if (!sdk) return work();
 
     let span;
     try {
         span = context.with(ROOT_CONTEXT, () =>
-            startObservation(SYNTHETIC_SPAN, { metadata: { mode: "synthetic" } }),
+            startObservation(mode === "synthetic" ? SYNTHETIC_SPAN : TRIAL_SPAN, { metadata: { mode } }),
         );
     } catch {
         return work();

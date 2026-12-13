@@ -11,7 +11,7 @@ async function getTextPrompt(role: Role, selector: { label: string } | { version
     if (!client) {
         // Keep SDK configuration and fetch errors out of the process logs.
         getGlobalLogger().setLevel(LogLevel.NONE);
-        client = new LangfuseClient();
+        client = new LangfuseClient({ timeout: 5 });
     }
     const prompt = await client.prompt.get(PROMPT_NAMES[role], {
         ...selector,

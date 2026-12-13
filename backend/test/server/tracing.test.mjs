@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer, connect as connectTcp } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,8 @@ import { syntheticGraphDeps } from '../../dist/adapters/synthetic-graph-deps.js'
 import { migrateScreeningJobs, screeningJobs } from '../../dist/persistence/screening-jobs.js';
 import { isClaimLost, openScreeningRunner } from '../../dist/persistence/screening-runner.js';
 import { processNextScreening } from '../../dist/server/screening-worker.js';
+
+import { trialProviders } from '../fixtures/trial-provider.mjs';
 
 const backend = fileURLToPath(new URL('../../', import.meta.url));
 const token = randomBytes(20).toString('hex');
@@ -101,7 +103,7 @@ function launch(port, tracing, extraEnv = {}) {
       LANGFUSE_OTEL_COMPRESSION: 'none',
       ...extraEnv,
     },
-    timeout: 12000,
+    timeout: extraEnv.HR_EXTERNAL_TRIAL === '1' ? 30_000 : 12_000,
     killSignal: 'SIGKILL',
   });
   const closed = once(child, 'close');
@@ -112,7 +114,7 @@ function launch(port, tracing, extraEnv = {}) {
 }
 
 async function waitFor(observe) {
-  const deadline = performance.now() + 4000;
+  const deadline = performance.now() + 8500;
   while (performance.now() < deadline) {
     const value = await observe();
     if (value) return value;
@@ -527,4 +529,180 @@ test('stops a graph run at its next checkpoint once the job claim is lost', { ti
 
   assert.equal(await processNextScreening(pool, syntheticLog, run, work => work()), true);
   assert.equal((await jobs.find(threadId)).completed_result?.finalDecision.code, 'advance_to_interview');
+});
+
+test('external trial downloads a PDF, looks up pinned prompts, and recovers a lost final card response', async () => {
+  const fileId = 'trial-pdf';
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const credentials = join(directory, 'mock-service-account.json');
+  await writeFile(credentials, JSON.stringify({
+    type: 'service_account', client_email: 'fixture@project.example',
+    private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  }), { mode: 0o600 });
+  const provider = trialProviders({ publicKey, fileId });
+  const fixture = createServer((req, res) => {
+    if (req.url.includes('/prompts/') || req.url.startsWith('/fixture/')) provider.handle(req, res);
+    else collector.emit('request', req, res);
+  });
+  const origin = `http://127.0.0.1:${await listen(fixture)}`;
+  const port = await freePort();
+  const requestStart = requests.length;
+  const admin = randomBytes(20).toString('hex');
+  const { child, closed, output } = launch(port, '0', {
+    NODE_OPTIONS: '--import=./test/fixtures/trial-fetch.mjs',
+    TRIAL_FIXTURE_URL: origin,
+    LANGFUSE_BASE_URL: origin,
+    HR_EXTERNAL_TRIAL: '1',
+    HR_TRIAL_DRIVE_FILE_ID: fileId,
+    HR_TRIAL_GOOGLE_CREDENTIALS_FILE: credentials,
+    HR_TRIAL_OPENAI_MODEL: 'gpt-fixture',
+    OPENAI_API_KEY: 'fixture-openai',
+    HR_TRIAL_NOTION_TOKEN: 'fixture-notion',
+    HR_TRIAL_NOTION_APPROVAL_DATA_SOURCE: '11111111-1111-4111-8111-111111111111',
+    HR_TRIAL_NOTION_FINAL_DATA_SOURCE: '22222222-2222-4222-8222-222222222222',
+    HR_TRIAL_ADMIN_TOKEN: admin,
+  });
+  const url = `http://127.0.0.1:${port}/v1/candidate`;
+  const auth = { authorization: `Bearer ${token}` };
+  const send = (path, body, headers = auth) => fetch(url + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(2000),
+  });
+  const intake = { drive_file_id: fileId, role: 'backend', idempotency_key: 'trial-key' };
+  let threadId;
+  try {
+    await waitFor(() => output().includes('Server listening'));
+    assert.equal((await send('/screen', { ...intake, drive_file_id: 'unlisted' })).status, 403);
+    const response = await send('/screen', intake);
+    assert.equal(response.status, 202);
+    ({ thread_id: threadId } = await response.json());
+    assert.equal((await send('/screen', intake)).status, 409);
+    const read = async () => {
+      const result = await fetch(`${url}/${threadId}/dossier`, { headers: auth, signal: AbortSignal.timeout(1000) });
+      assert.equal(result.status, 200);
+      return result.json();
+    };
+    const waiting = await waitFor(async () => {
+      const dossier = await read();
+      assert.notEqual(dossier.status, 'failed', JSON.stringify({ diagnostics: provider.diagnostics, downloads: provider.downloads, prompts: provider.prompts, models: provider.modelInputs.length }));
+      return dossier.publication.status === 'pending_confirmation' && dossier;
+    });
+    assert.equal(waiting.status, 'completed');
+    const final = await waitFor(async () => {
+      const dossier = await read();
+      return dossier.publication.status === 'published' && dossier;
+    });
+    assert.equal(final.resumeFacts[0].source.page, 1);
+    assert.equal(final.resumeFacts[0].statement, 'Fixture-only message queue');
+    assert.deepEqual(final.interviewQuestions.map(q => q.evidenceIds), [['pdf-1-1'], ['pdf-1-2'], ['pdf-1-3']]);
+    assert.equal(final.publication.pageId, provider.cards.get(final.publication.key)?.id);
+    assert.equal(provider.createCalls, 1);
+    assert.equal(provider.cards.size, 1);
+    assert.equal(provider.downloads, 1);
+    assert.equal(provider.modelInputs.length, 4);
+    assert.deepEqual(provider.prompts.map(p => p.version ?? p.label).sort(), ['3', '5', 'production', 'production']);
+    assert.deepEqual(provider.diagnostics, []);
+    provider.requestHold();
+    const heldResponse = await send('/screen', { ...intake, idempotency_key: 'trial-hold' });
+    assert.equal(heldResponse.status, 202);
+    const { thread_id: heldId } = await heldResponse.json();
+    const held = await waitFor(async () => {
+      const res = await fetch(`${url}/${heldId}/dossier`, { headers: auth, signal: AbortSignal.timeout(1000) });
+      const dossier = await res.json();
+      assert.notEqual(dossier.status, 'failed', JSON.stringify({ diagnostics: provider.diagnostics, downloads: provider.downloads, prompts: provider.prompts, models: provider.modelInputs.length }));
+      return dossier.adminReview?.card.status === 'published' && dossier;
+    });
+    assert.equal(held.status, 'needs_review');
+    assert.equal(provider.createCalls, 2, 'One approval card, with no automatic final card on hold');
+    const approvalPath = `/${heldId}/admin-approval`;
+    const approval = {
+      action: 'approve', requestKey: held.adminReview.requestKey, eventId: 'trial-approval',
+      finalDecision: {
+        code: 'advance_to_interview', version: 'final-trial-v1',
+        reason: 'Verified the synthetic evidence', evidenceIds: ['pdf-1-1'],
+      },
+    };
+    assert.equal((await send(approvalPath, approval)).status, 403);
+    const adminAuth = { authorization: `Bearer ${admin}` };
+    const approved = await send(approvalPath, approval, adminAuth);
+    assert.equal(approved.status, 200);
+    const dossier = await approved.json();
+    assert.equal(dossier.status, 'completed');
+    assert.equal(dossier.publication.status, 'published');
+    assert.notEqual(dossier.publication.pageId, held.adminReview.card.pageId);
+    assert.equal(provider.createCalls, 3);
+    assert.equal((await send(approvalPath, approval, adminAuth)).status, 200);
+    assert.equal(provider.createCalls, 3);
+  } finally {
+    child.kill('SIGTERM');
+    const exit = await closed;
+    fixture.closeAllConnections();
+    fixture.close();
+    assert.deepEqual(exit, [0, null], output());
+  }
+
+  const [trace] = requests.slice(requestStart);
+  assert.equal(trace.path, '/api/public/otel/v1/traces');
+  const span = JSON.parse(trace.body).resourceSpans.flatMap(resource =>
+    resource.scopeSpans.flatMap(scope => scope.spans)).find(entry => entry.name === 'run-external-trial');
+  const saved = output().split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+    .find(entry => entry.event === 'screening.result_saved');
+  assert.equal(saved.traceId, span.traceId);
+  for (const value of [threadId, fileId, token, admin, 'fixture-openai', 'fixture-notion', 'Fixture-only message queue']) {
+    assert.equal(trace.body.includes(value), false);
+  }
+});
+
+test('recovers a timed-out graph while its worker database connection remains healthy', { timeout: 10000 }, async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  t.after(() => pool.end());
+  await migrateScreeningJobs(pool);
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  let resolveStall;
+  const stalled = new Promise(resolve => { resolveStall = resolve; });
+  t.after(() => resolveStall());
+  let reads = 0;
+  const runner = await openScreeningRunner(databaseUrl, {
+    ...syntheticGraphDeps,
+    async draftReview(...args) {
+      entered();
+      await stalled;
+      return syntheticGraphDeps.draftReview(...args);
+    },
+    async extractFacts(...args) {
+      reads++;
+      return syntheticGraphDeps.extractFacts(...args);
+    },
+  });
+  t.after(() => runner.close());
+  const jobs = screeningJobs(pool);
+  const ownerId = 'deadline-worker';
+  const threadId = await jobs.accept(ownerId, {
+    drive_file_id: 'deadline-test-document', role: 'backend_developer', idempotency_key: 'deadline',
+  });
+  const first = processNextScreening(pool, syntheticLog, makeGraphScreening(runner, 'v1', mapResult),
+    work => work(), { ownerId, limit: 5, baseDelayMs: 1, runTimeoutMs: 400 });
+  first.catch(() => {});
+  await started;
+  assert.equal(await first, true);
+  assert.equal((await jobs.find(threadId)).execution_failed, false);
+
+  const next = await openScreeningRunner(databaseUrl, {
+    ...syntheticGraphDeps,
+    async extractFacts(...args) {
+      reads++;
+      return syntheticGraphDeps.extractFacts(...args);
+    },
+  });
+  t.after(() => next.close());
+  const run = makeGraphScreening(next, 'v1', mapResult);
+  assert.equal(await processNextScreening(pool, syntheticLog, run, work => work(),
+    { ownerId, limit: 5, baseDelayMs: 1 }), true);
+  assert.equal((await jobs.find(threadId)).completed_result?.finalDecision.code, 'advance_to_interview');
+  assert.equal(reads, 1, 'The recovering worker continued from the checkpoint');
+  const written = await checkpointRows(pool, threadId);
+  resolveStall();
+  await delay(100);
+  assert.equal(await checkpointRows(pool, threadId), written, 'The old graph cannot write after the deadline');
 });

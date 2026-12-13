@@ -42,7 +42,8 @@ export async function migrateScreeningJobs(pool: Pool) {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(40931, 1)');
     for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql',
-      '003_screening_execution_failure.sql', '004_screening_request_id.sql']) {
+      '003_screening_execution_failure.sql', '004_screening_request_id.sql',
+      '005_screening_checkpoint_retry.sql']) {
       const migration = new URL(`../../migrations/${name}`, import.meta.url);
       await client.query(await readFile(migration, 'utf8'));
     }
@@ -102,6 +103,23 @@ export function screeningJobs(pool: Pick<Pool, 'query'>) {
         }
       }
       await saveFailure();
+    },
+
+    /**
+     * Pushes the job back after a checkpoint storage error. Returns false once
+     * `limit` attempts have failed, so the caller can record a final failure.
+     */
+    async deferCheckpointRetry(threadId: string, limit: number, baseDelayMs: number) {
+      const result = await pool.query(
+        `UPDATE screening_jobs
+         SET checkpoint_failures = checkpoint_failures + 1,
+             retry_after = now() + LEAST(300000, $3::double precision * power(2, checkpoint_failures))
+               * interval '1 millisecond'
+         WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL
+           AND NOT execution_failed AND checkpoint_failures + 1 < $2`,
+        [threadId, limit, baseDelayMs],
+      );
+      return result.rowCount === 1;
     },
 
     async approve(threadId: string, approval: RecordedApproval) {

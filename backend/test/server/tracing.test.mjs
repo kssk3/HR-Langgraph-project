@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer, connect as connectTcp } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -15,7 +16,7 @@ import { mapResult } from '../../dist/server/graph-result.js';
 import { makeGraphScreening } from '../../dist/adapters/graph-screening.js';
 import { syntheticGraphDeps } from '../../dist/adapters/synthetic-graph-deps.js';
 import { migrateScreeningJobs, screeningJobs } from '../../dist/persistence/screening-jobs.js';
-import { openScreeningRunner } from '../../dist/persistence/screening-runner.js';
+import { isClaimLost, openScreeningRunner } from '../../dist/persistence/screening-runner.js';
 import { processNextScreening } from '../../dist/server/screening-worker.js';
 
 const backend = fileURLToPath(new URL('../../', import.meta.url));
@@ -390,4 +391,121 @@ test('retrieves a completed checkpoint without repeating publication after a wri
   assert.equal(await processNextScreening(pool, syntheticLog, run, work => work()), true);
   assert.equal((await jobs.find(threadId)).completed_result?.finalDecision.code, 'advance_to_interview');
   assert.equal(publications, 1);
+});
+
+async function checkpointRows(pool, threadId) {
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*) FROM checkpoints WHERE thread_id = $1)
+          + (SELECT count(*) FROM checkpoint_writes WHERE thread_id = $1) AS total`, [threadId]);
+  return Number(rows[0].total);
+}
+
+test('retries a checkpoint outage and fails only after the retry limit', { timeout: 20000 }, async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  t.after(() => pool.end());
+  await migrateScreeningJobs(pool);
+
+  // Only the checkpoint pool goes through this proxy, so the job database stays healthy.
+  let blocked = false;
+  const sockets = new Set();
+  const proxy = createTcpServer(socket => {
+    socket.on('error', () => {});
+    if (blocked) return socket.destroy();
+    const upstream = connectTcp(Number(new URL(databaseUrl).port), '127.0.0.1');
+    upstream.on('error', () => {});
+    for (const end of [socket, upstream]) {
+      sockets.add(end);
+      end.on('close', () => { sockets.delete(end); socket.destroy(); upstream.destroy(); });
+    }
+    socket.pipe(upstream).pipe(socket);
+  });
+  const checkpointUrl = new URL(databaseUrl);
+  checkpointUrl.port = String(await listen(proxy));
+  t.after(() => new Promise(resolve => {
+    for (const end of sockets) end.destroy();
+    proxy.close(resolve);
+  }));
+  const outage = () => { blocked = true; for (const end of sockets) end.destroy(); };
+
+  const runner = await openScreeningRunner(checkpointUrl.href, syntheticGraphDeps);
+  t.after(() => runner.close());
+  const jobs = screeningJobs(pool);
+  const run = makeGraphScreening(runner, 'v1', mapResult);
+  const retry = { limit: 2, baseDelayMs: 50 };
+  const process = () => processNextScreening(pool, syntheticLog, run, work => work(), retry);
+  const state = async threadId => (await pool.query(
+    `SELECT execution_failed, checkpoint_failures, completed_result IS NOT NULL AS completed
+     FROM screening_jobs WHERE thread_id = $1`, [threadId])).rows[0];
+
+  const recovered = await jobs.accept('worker-test', {
+    drive_file_id: 'checkpoint-outage-document', role: 'backend_developer', idempotency_key: 'checkpoint-outage',
+  });
+  outage();
+  assert.equal(await process(), true);
+  assert.deepEqual(await state(recovered), { execution_failed: false, checkpoint_failures: 1, completed: false });
+  assert.equal(await process(), false, 'The job waits for its retry time');
+  blocked = false;
+  await delay(80);
+  assert.equal(await process(), true);
+  assert.deepEqual(await state(recovered), { execution_failed: false, checkpoint_failures: 1, completed: true });
+
+  const exhausted = await jobs.accept('worker-test', {
+    drive_file_id: 'checkpoint-down-document', role: 'backend_developer', idempotency_key: 'checkpoint-down',
+  });
+  outage();
+  assert.equal(await process(), true);
+  await delay(80);
+  assert.equal(await process(), true);
+  assert.deepEqual(await state(exhausted), { execution_failed: true, checkpoint_failures: 1, completed: false });
+});
+
+test('stops a graph run at its next checkpoint once the job claim is lost', { timeout: 20000 }, async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  pool.on('error', () => {});
+  t.after(() => pool.end());
+  await migrateScreeningJobs(pool);
+  let publications = 0;
+  let enteredPublish;
+  const publishing = new Promise(resolve => { enteredPublish = resolve; });
+  let releasePublish;
+  const released = new Promise(resolve => { releasePublish = resolve; });
+  const runner = await openScreeningRunner(databaseUrl, {
+    ...syntheticGraphDeps,
+    async publish(payload) {
+      if (++publications === 1) {
+        enteredPublish();
+        await released;
+      }
+      return syntheticGraphDeps.publish(payload);
+    },
+  });
+  t.after(() => runner.close());
+  const jobs = screeningJobs(pool);
+  const threadId = await jobs.accept('worker-test', {
+    drive_file_id: 'claim-lost-document', role: 'backend_developer', idempotency_key: 'claim-lost',
+  });
+  const run = makeGraphScreening(runner, 'v1', mapResult);
+  let claimSignal;
+  const first = processNextScreening(pool, syntheticLog, (job, signal) => {
+    claimSignal = signal;
+    return run(job, signal);
+  }, work => work());
+  first.catch(() => {});
+  t.after(() => releasePublish());
+
+  await publishing;
+  const written = await checkpointRows(pool, threadId);
+  await pool.query(
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+     WHERE pid <> pg_backend_pid() AND query LIKE '%FOR UPDATE SKIP LOCKED%'`);
+  await waitFor(() => claimSignal?.aborted);
+  releasePublish();
+  await assert.rejects(first, error => isClaimLost(error));
+  assert.equal(await checkpointRows(pool, threadId), written, 'The fenced run wrote no checkpoint');
+  const queued = await jobs.find(threadId);
+  assert.equal(queued.completed_result, null);
+  assert.equal(queued.execution_failed, false);
+
+  assert.equal(await processNextScreening(pool, syntheticLog, run, work => work()), true);
+  assert.equal((await jobs.find(threadId)).completed_result?.finalDecision.code, 'advance_to_interview');
 });

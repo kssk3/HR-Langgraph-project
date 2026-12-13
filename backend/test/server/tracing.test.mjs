@@ -10,6 +10,13 @@ import { after, before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
+import pg from 'pg';
+import { mapResult } from '../../dist/server/graph-result.js';
+import { makeGraphScreening } from '../../dist/adapters/graph-screening.js';
+import { syntheticGraphDeps } from '../../dist/adapters/synthetic-graph-deps.js';
+import { migrateScreeningJobs, screeningJobs } from '../../dist/persistence/screening-jobs.js';
+import { openScreeningRunner } from '../../dist/persistence/screening-runner.js';
+import { processNextScreening } from '../../dist/server/screening-worker.js';
 
 const backend = fileURLToPath(new URL('../../', import.meta.url));
 const token = randomBytes(20).toString('hex');
@@ -148,12 +155,15 @@ async function completeScreening(tracing) {
     child.kill('SIGTERM');
     assert.deepEqual(await closed, [0, null]);
   }
-  return [threadId, ...Object.values(intake)];
+  const logged = output().split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+  const saved = logged.find(entry => entry.event === 'screening.result_saved');
+  assert.match(saved?.requestId ?? '', /^[0-9a-f-]{36}$/);
+  return { privateFields: [threadId, ...Object.values(intake)], saved };
 }
 
 test('exports one safe synthetic screening span when the API opts in', async () => {
   const requestStart = requests.length;
-  const privateFields = await completeScreening('1');
+  const { privateFields, saved } = await completeScreening('1');
   const newRequests = requests.slice(requestStart);
   assert.equal(newRequests.length, 1);
   const [exported] = newRequests;
@@ -164,6 +174,7 @@ test('exports one safe synthetic screening span when the API opts in', async () 
   const [span] = spans;
   assert.equal(span.name, 'run-synthetic-screening');
   assert.match(span.traceId, /^[0-9a-f]{32}$/);
+  assert.equal(saved.traceId, span.traceId);
   assert.equal(Boolean(span.parentSpanId), false);
   assert.ok(BigInt(span.endTimeUnixNano) >= BigInt(span.startTimeUnixNano));
   const attrs = new Map(span.attributes.map(({ key, value }) => [key, value.stringValue]));
@@ -180,7 +191,8 @@ test('exports one safe synthetic screening span when the API opts in', async () 
 
 test('does not export a trace while the API flag is off even with Langfuse keys', async () => {
   const requestStart = requests.length;
-  await completeScreening('0');
+  const { saved } = await completeScreening('0');
+  assert.equal(saved.traceId, undefined);
   assert.equal(requests.length, requestStart);
 });
 
@@ -190,4 +202,192 @@ test('rejects enabled tracing with incomplete settings before opening the API', 
   assert.deepEqual(await closed, [1, null]);
   assert.match(output(), /Langfuse tracing/);
   assert.doesNotMatch(output(), /Server listening/);
+});
+
+const syntheticLog = { info() {}, error() {} };
+
+test('accepts a held graph over HTTP and persists its evidence and rounds', async () => {
+  const port = await freePort();
+  const { child, closed, output } = launch(port, '0');
+  const base = `http://127.0.0.1:${port}/v1/candidate`;
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  try {
+    await waitFor(() => output().includes('Server listening'));
+    const payload = { role: 'synthetic_hold', drive_file_id: 'held-document', idempotency_key: 'hold-once' };
+    const submit = () => fetch(`${base}/screen`, {
+      method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(2000),
+    });
+    const submitted = await submit();
+    assert.equal(submitted.status, 202);
+    const { thread_id: threadId } = await submitted.json();
+    assert.equal((await submit()).status, 409);
+    const held = await waitFor(async () => {
+      const response = await fetch(`${base}/${threadId}/dossier`, { headers, signal: AbortSignal.timeout(1000) });
+      assert.equal(response.status, 200);
+      const value = await response.json();
+      return value.status !== 'queued' && value;
+    });
+    assert.equal(held.thread_id, threadId);
+    assert.equal(held.status, 'needs_review');
+    assert.equal(held.reconciliationAttempts, 2);
+    assert.equal(held.peerRounds.length, 3);
+    assert.equal(held.peerRounds[0].conflictId, null);
+    assert.equal(held.peerRounds[1].conflictId, held.adminReview.conflictId);
+    assert.equal(held.peerRounds[1].hrReview.recommendation, 'hold_for_review');
+    const conflict = held.conflictReasons.find(item => item.id === held.adminReview.conflictId);
+    assert.equal(conflict.resolved, false);
+    assert.ok(held.adminReview.evidenceIds.every(id => held.resumeFacts.some(fact => fact.id === id)));
+    assert.equal(held.publication.status, 'not_requested');
+  } finally {
+    child.kill('SIGTERM');
+    assert.deepEqual(await closed, [0, null]);
+  }
+});
+
+test('two workers cannot enter the same graph while a result is uncommitted', async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const runner = await openScreeningRunner(databaseUrl, syntheticGraphDeps);
+  let releaseRun;
+  const paused = new Promise(resolve => { releaseRun = resolve; });
+  let gotClaim;
+  const claimed = new Promise(resolve => { gotClaim = resolve; });
+  let active;
+  try {
+    const { accept, find } = screeningJobs(pool);
+    const threadId = await accept('worker-test', {
+      drive_file_id: 'worker-document', role: 'backend_developer', idempotency_key: 'worker-claim',
+    });
+    const run = makeGraphScreening(runner, 'v1', mapResult);
+    active = processNextScreening(pool, syntheticLog, async job => {
+      gotClaim(job.threadId);
+      await paused;
+      return run(job);
+    }, work => work());
+    assert.equal(await Promise.race([claimed, active]), threadId);
+    const taken = await processNextScreening(pool, syntheticLog,
+      async () => assert.fail('The second worker entered the locked graph'), work => work());
+    assert.equal(taken, false);
+    releaseRun();
+    assert.equal(await active, true);
+    const stored = (await find(threadId)).completed_result;
+    assert.equal(stored.peerRounds.length, 1);
+    assert.equal(stored.interviewQuestions.length, 3);
+    for (const { evidenceIds } of stored.interviewQuestions) {
+      assert.ok(evidenceIds.length > 0);
+      assert.ok(evidenceIds.every(id => stored.resumeFacts.some(fact => fact.id === id)));
+    }
+  } finally {
+    releaseRun();
+    await active?.catch(() => {});
+    await runner.close();
+    await pool.end();
+  }
+});
+
+test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts', { timeout: 20000 }, async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  t.after(() => pool.end());
+  await migrateScreeningJobs(pool);
+  const threadId = await screeningJobs(pool).accept('worker-test', {
+    drive_file_id: 'restart-document', role: 'backend_developer', idempotency_key: 'worker-restart',
+  });
+  const script = `
+    import pg from 'pg';
+    import { processNextScreening } from './dist/server/screening-worker.js';
+    import { openScreeningRunner } from './dist/persistence/screening-runner.js';
+    import { syntheticGraphDeps } from './dist/adapters/synthetic-graph-deps.js';
+    import { makeGraphScreening } from './dist/adapters/graph-screening.js';
+    import { mapResult } from './dist/server/graph-result.js';
+    const mode = process.argv[1];
+    const deps = { ...syntheticGraphDeps,
+      extractFacts: mode === 'resume' ? async () => { throw Error('Repeated document read'); } : syntheticGraphDeps.extractFacts,
+      publish: async () => {
+        process.stdout.write('PUBLISH_ENTERED\\n');
+        if (mode === 'pause') await new Promise(() => {});
+        return { url: 'https://notion.test/restart-card' };
+      },
+    };
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    const runner = await openScreeningRunner(process.env.DATABASE_URL, deps);
+    try {
+      await processNextScreening(pool, { info() {}, error() {} },
+        makeGraphScreening(runner, 'v1', mapResult), work => work());
+    } finally {
+      await runner.close();
+      await pool.end();
+    }
+  `;
+  function spawnWorker(mode) {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, mode], {
+      cwd: backend, env: { DATABASE_URL: databaseUrl }, timeout: 8000, killSignal: 'SIGKILL',
+    });
+    const closed = once(child, 'close');
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', part => { output += part; });
+    return { child, closed, output: () => output };
+  }
+  const stopped = spawnWorker('pause');
+  try {
+    await waitFor(() => stopped.output().includes('PUBLISH_ENTERED'));
+  } finally {
+    stopped.child.kill('SIGKILL');
+    assert.deepEqual(await stopped.closed, [null, 'SIGKILL']);
+  }
+
+  // Discard idle clients before stopping the database.
+  pool.on('error', () => {});
+  await database.stop();
+  await database.start();
+  const resumed = spawnWorker('resume');
+  assert.deepEqual(await resumed.closed, [0, null]);
+  assert.equal(resumed.output().match(/PUBLISH_ENTERED/g)?.length, 1);
+  const stored = await screeningJobs(pool).find(threadId);
+  assert.equal(stored.completed_result?.finalDecision.code, 'advance_to_interview');
+  const replay = spawnWorker('resume');
+  assert.deepEqual(await replay.closed, [0, null]);
+  assert.equal(replay.output(), '');
+});
+
+test('retrieves a completed checkpoint without repeating publication after a write timeout', async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  t.after(() => pool.end());
+  let publications = 0;
+  const runner = await openScreeningRunner(databaseUrl, {
+    ...syntheticGraphDeps,
+    async publish(payload) {
+      publications++;
+      return syntheticGraphDeps.publish(payload);
+    },
+  });
+  t.after(() => runner.close());
+  const jobs = screeningJobs(pool);
+  const threadId = await jobs.accept('worker-test', {
+    drive_file_id: 'write-timeout-document', role: 'backend_developer', idempotency_key: 'write-timeout',
+  });
+  const run = makeGraphScreening(runner, 'v1', mapResult);
+  const failingPool = {
+    async connect() {
+      const client = await pool.connect();
+      return {
+        on: client.on.bind(client),
+        removeListener: client.removeListener.bind(client),
+        release: client.release.bind(client),
+        query(sql, parameters) {
+          if (sql.startsWith('UPDATE screening_jobs SET completed_result')) {
+            throw new Error('Synthetic result write timeout');
+          }
+          return client.query(sql, parameters);
+        },
+      };
+    },
+  };
+  await assert.rejects(processNextScreening(failingPool, syntheticLog, run, work => work()),
+    /Synthetic result write timeout/);
+  const queued = await jobs.find(threadId);
+  assert.equal(queued.completed_result, null);
+  assert.equal(queued.execution_failed, false);
+
+  assert.equal(await processNextScreening(pool, syntheticLog, run, work => work()), true);
+  assert.equal((await jobs.find(threadId)).completed_result?.finalDecision.code, 'advance_to_interview');
+  assert.equal(publications, 1);
 });

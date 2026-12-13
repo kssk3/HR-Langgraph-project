@@ -69,7 +69,7 @@ export async function finishTracing() {
     }
 }
 
-export async function recordSyntheticScreening<T>(work: () => Promise<T>): Promise<T> {
+export async function recordSyntheticScreening<T>(work: (traceId?: string) => Promise<T>): Promise<T> {
     if (!sdk) return work();
 
     let span;
@@ -83,7 +83,7 @@ export async function recordSyntheticScreening<T>(work: () => Promise<T>): Promi
 
     let completed = false;
     try {
-        const result = await work();
+        const result = await work(span.traceId);
         completed = true;
         return result;
     } finally {

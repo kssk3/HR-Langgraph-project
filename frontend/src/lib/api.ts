@@ -46,11 +46,12 @@ export interface ResumeFact {
   kind: string;
   statement: string;
   source: Record<string, unknown>;
+  sources?: Record<string, unknown>[];
 }
 
 export interface PeerRound {
   roundId: string;
-  conflictId: string;
+  conflictId: string | null;
   techReview: RoundReview;
   hrReview: RoundReview;
 }
@@ -237,6 +238,9 @@ function parseFact(value: unknown, path: string): ResumeFact {
     kind: str(r['kind'], `${path}.kind`),
     statement: str(r['statement'], `${path}.statement`),
     source: record(r['source'], `${path}.source`),
+    ...(r['sources'] === undefined ? {} : {
+      sources: array(r['sources'], `${path}.sources`, record),
+    }),
   };
 }
 
@@ -244,7 +248,7 @@ function parsePeerRound(value: unknown, path: string): PeerRound {
   const r = record(value, path);
   return {
     roundId: str(r['roundId'], `${path}.roundId`),
-    conflictId: str(r['conflictId'], `${path}.conflictId`),
+    conflictId: nullable(r['conflictId'], `${path}.conflictId`, str),
     techReview: parseRoundReview(r['techReview'], `${path}.techReview`),
     hrReview: parseRoundReview(r['hrReview'], `${path}.hrReview`),
   };

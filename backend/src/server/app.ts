@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import type { Pool } from 'pg';
 import type { CardPublisher } from '../adapters/card-publisher.js';
@@ -14,6 +15,7 @@ interface AppOptions {
   cardPublisher?: CardPublisher;
   verifyAdmin?: (authorization: string | undefined) => Promise<string | undefined> | string | undefined;
   logger?: boolean;
+  enqueueOnly?: boolean;
 }
 
 function errorBody(code: string, message: string) {
@@ -21,9 +23,9 @@ function errorBody(code: string, message: string) {
 }
 
 export function buildApp({
-  pool, authenticate, runScreening = runSyntheticScreening, cardPublisher, verifyAdmin, logger = false,
+  pool, authenticate, runScreening = runSyntheticScreening, cardPublisher, verifyAdmin, logger = false, enqueueOnly = false,
 }: AppOptions) {
-  const app = Fastify({ logger, bodyLimit: 4096 });
+  const app = Fastify({ logger, bodyLimit: 4096, requestIdHeader: false, genReqId: () => randomUUID() });
   const jobs = screeningJobs(pool);
   const approvals = screeningApprovals(jobs, cardPublisher, kind => {
     app.log.warn({ kind }, 'Card response could not be confirmed');
@@ -52,10 +54,11 @@ export function buildApp({
 
     const input = validated.data;
     try {
-      const threadId = await jobs.accept(owner, input);
+      const threadId = await jobs.accept(owner, input, request.id);
       if (threadId === null) {
         return reply.code(409).send(errorBody('idempotency_conflict', '이미 사용한 요청 키입니다.'));
       }
+      if (enqueueOnly) return reply.code(202).send({ thread_id: threadId });
       const task = Promise.resolve()
         .then(() => runScreening({ threadId, driveFileId: input.drive_file_id, role: input.role }))
         .then(result => 'status' in result && result.status === 'needs_review'

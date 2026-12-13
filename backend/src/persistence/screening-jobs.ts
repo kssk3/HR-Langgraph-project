@@ -37,22 +37,34 @@ const cardDeliveryColumns = {
 };
 
 export async function migrateScreeningJobs(pool: Pool) {
-  for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql', '003_screening_execution_failure.sql']) {
-    const migration = new URL(`../../migrations/${name}`, import.meta.url);
-    await pool.query(await readFile(migration, 'utf8'));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(40931, 1)');
+    for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql',
+      '003_screening_execution_failure.sql', '004_screening_request_id.sql']) {
+      const migration = new URL(`../../migrations/${name}`, import.meta.url);
+      await client.query(await readFile(migration, 'utf8'));
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
-export function screeningJobs(pool: Pool) {
+export function screeningJobs(pool: Pick<Pool, 'query'>) {
   return {
-    async accept(owner: string, input: IntakeRequest) {
+    async accept(owner: string, input: IntakeRequest, requestId?: string) {
       const threadId = randomUUID();
       const inserted = await pool.query(
-        `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO screening_jobs (thread_id, owner_id, idempotency_key, drive_file_id, role, intake_request_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (owner_id, idempotency_key) DO NOTHING
          RETURNING thread_id`,
-        [threadId, owner, input.idempotency_key, input.drive_file_id, input.role],
+        [threadId, owner, input.idempotency_key, input.drive_file_id, input.role, requestId ?? null],
       );
       return inserted.rowCount === 1 ? threadId : null;
     },
@@ -73,14 +85,15 @@ export function screeningJobs(pool: Pool) {
       );
     },
 
-    async markExecutionFailed(threadId: string) {
+    async markExecutionFailed(threadId: string, retry = true) {
       const saveFailure = () => pool.query(
         `UPDATE screening_jobs SET execution_failed = true
          WHERE thread_id = $1 AND completed_result IS NULL AND held_result IS NULL AND NOT execution_failed`,
         [threadId],
       );
 
-      for (const retryDelayMs of [50, 100]) {
+      // Transaction callers retry the entire transaction after a rejected write.
+      for (const retryDelayMs of retry ? [50, 100] : []) {
         try {
           await saveFailure();
           return;

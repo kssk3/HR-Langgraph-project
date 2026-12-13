@@ -18,11 +18,13 @@ const conflictReason = z.object({
   evidenceIds,
   resolution: description.optional(),
 });
+const factSource = z.record(identifier, z.union([description, z.number(), z.null(), z.boolean()]));
 const resumeFact = z.object({
   id: identifier,
   kind: identifier,
   statement: description,
-  source: z.record(identifier, z.union([description, z.number(), z.null(), z.boolean()])),
+  source: factSource,
+  sources: z.array(factSource).optional(),
 });
 
 const adminReviewRequest = z.object({
@@ -44,7 +46,7 @@ export const heldScreening = z.object({
     hrReview: review.nullable(),
     peerRounds: z.array(z.object({
       roundId: identifier,
-      conflictId: identifier,
+      conflictId: identifier.nullable(),
       techReview: roundReview,
       hrReview: roundReview,
     })),

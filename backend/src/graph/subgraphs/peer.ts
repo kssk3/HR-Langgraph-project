@@ -34,6 +34,7 @@ export function buildPeerReview(
             deps.crossReview("hr", hr, tech, s.resumeFacts),
         ]);
 
+        const conflictId = s.conflictReasons.find((conflict) => !conflict.resolved)?.id ?? null;
         return {
             techReview: t2.updated,
             hrReview: h2.updated,
@@ -44,6 +45,8 @@ export function buildPeerReview(
                     keptOrChanged: t2.keptOrChanged,
                     becauseFactIds: t2.becauseFactIds,
                     note: t2.note,
+                    review: t2.updated,
+                    conflictId,
                 },
                 {
                     roundId: `r${r}-hr`,
@@ -51,6 +54,8 @@ export function buildPeerReview(
                     keptOrChanged: h2.keptOrChanged,
                     becauseFactIds: h2.becauseFactIds,
                     note: h2.note,
+                    review: h2.updated,
+                    conflictId,
                 },
             ],
         };

@@ -21,6 +21,7 @@ const evidence = z.object({
   kind: z.string(),
   statement: z.string(),
   source: evidenceSource,
+  sources: z.array(evidenceSource).optional(),
 });
 const evidenceIds = z.array(z.string());
 const interviewQuestion = z.object({ text: z.string(), evidenceIds });
@@ -37,7 +38,7 @@ const recordedReviewHistory = {
   hrReview: review.nullable(),
   peerRounds: z.array(z.object({
     roundId: z.string(),
-    conflictId: z.string(),
+    conflictId: z.string().nullable(),
     techReview: roundReview,
     hrReview: roundReview,
   })),

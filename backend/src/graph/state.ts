@@ -78,6 +78,12 @@ export const ScreeningState = Annotation.Root({
         reducer: (_, b) => b,
         default: () => [],
     }),
+    interviewQuestionsWithEvidence: Annotation<
+        { text: string; evidenceIds: string[] }[]
+    >({
+        reducer: (_, next) => next,
+        default: () => [],
+    }),
     status: Annotation<"running" | "published" | "needs_review" | "failed">({
         reducer: (_, b) => b,
         default: () => "running",

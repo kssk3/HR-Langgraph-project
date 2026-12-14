@@ -4,7 +4,8 @@ import { trialOwner } from '../contracts/index.js';
 import { startCardDeliveryWorker } from './card-delivery-worker.js';
 import { useCompensationMcp } from '../adapters/compensation-mcp.js';
 import pg from 'pg';
-import { z } from 'zod';
+import type { z } from 'zod';
+import { configSchema, tracingConfigSchema } from './config.js';
 import { mapResult } from './graph-result.js';
 import { makeGraphScreening } from '../adapters/graph-screening.js';
 import { syntheticGraphDeps, syntheticPolicyVersion } from '../adapters/synthetic-graph-deps.js';
@@ -13,36 +14,6 @@ import { migrateScreeningJobs } from '../persistence/screening-jobs.js';
 import { openScreeningRunner } from '../persistence/screening-runner.js';
 import { buildApp } from './app.js';
 import { startScreeningWorker } from './screening-worker.js';
-
-const configSchema = z.object({
-  HR_SYNTHETIC_MODE: z.literal('1'),
-  HR_EXTERNAL_TRIAL: z.enum(['0', '1']).default('0'),
-  HR_SYNTHETIC_TOKEN: z.string().regex(/^[a-fA-F0-9]{32,}$/),
-  HR_COMPENSATION_MCP_URL: z.preprocess(
-    value => value === '' ? undefined : value,
-    z.url().transform(url => new URL(url)).refine(url =>
-      url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.pathname === '/mcp' &&
-      !url.username && !url.password && !url.href.includes('?') && !url.href.includes('#'),
-    ).optional(),
-  ),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3101),
-  DATABASE_URL: z.url().transform(url => new URL(url)).refine(
-    url => ['postgresql:', 'postgres:'].includes(url.protocol) &&
-      url.hostname === '127.0.0.1' && /^\/[a-z][a-z0-9_]*_test$/.test(url.pathname) &&
-      !url.search && !url.hash && Boolean(url.username),
-    'Use a separate loopback PostgreSQL database whose name ends in _test.',
-  ),
-});
-
-const tracingConfigSchema = z.object({
-  LANGFUSE_PUBLIC_KEY: z.string().trim().min(1),
-  LANGFUSE_SECRET_KEY: z.string().trim().min(1),
-  LANGFUSE_BASE_URL: z.url().transform(value => new URL(value)).refine(
-    url => (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) &&
-      !url.username && !url.password && !url.href.includes('?') && !url.href.includes('#'),
-    'Use an HTTPS Langfuse base URL or the numeric HTTP loopback address for a test collector.',
-  ),
-});
 
 const config = configSchema.safeParse(process.env);
 const trialMode = config.success && config.data.HR_EXTERNAL_TRIAL === '1';
@@ -58,7 +29,7 @@ if (!config.success) {
 } else {
   try {
     const trial = trialMode
-      ? await (await import('./trial-config.js')).openTrialConfig(process.env, config.data.HR_SYNTHETIC_TOKEN)
+      ? await (await import('./trial-config.js')).openTrialConfig(process.env)
       : undefined;
     await startServer(config.data, tracingConfig?.data, trial);
   } catch {

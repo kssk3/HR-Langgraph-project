@@ -123,14 +123,14 @@ async function waitFor(observe) {
   assert.fail('Timed out waiting for the synthetic API');
 }
 
-async function completeScreening(tracing) {
+async function completeScreening(tracing, extraEnv) {
   const port = await freePort();
-  const { child, closed, output } = launch(port, tracing);
+  const { child, closed, output } = launch(port, tracing, extraEnv);
   const target = `http://127.0.0.1:${port}/v1/candidate`;
   const intake = {
     role: 'trace-private-role',
     drive_file_id: 'trace-private-document',
-    idempotency_key: `trace-private-idempotency-${tracing}`,
+    idempotency_key: `trace-private-idempotency-${randomBytes(8).toString('hex')}`,
   };
   const authorization = `Bearer ${token}`;
   let threadId;
@@ -197,6 +197,16 @@ test('does not export a trace while the API flag is off even with Langfuse keys'
   const { saved } = await completeScreening('0');
   assert.equal(saved.traceId, undefined);
   assert.equal(requests.length, requestStart);
+});
+
+test('default synthetic startup ignores invalid trial-only settings', async () => {
+  const { saved } = await completeScreening('0', {
+    HR_TRIAL_DRIVE_FILE_ID: 'invalid/trial/file',
+    HR_TRIAL_GOOGLE_CREDENTIALS_FILE: '/nonexistent/trial-fixture.json',
+    HR_TRIAL_ADMIN_TOKEN: 'invalid-trial-fixture-token',
+    OPENAI_API_KEY: '',
+  });
+  assert.equal(saved.traceId, undefined);
 });
 
 test('rejects enabled tracing with incomplete settings before opening the API', async () => {

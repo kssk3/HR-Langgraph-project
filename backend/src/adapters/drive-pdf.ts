@@ -1,12 +1,11 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { screeningSignal } from '../graph/execution.js';
 import type { Fact } from '../graph/types.js';
+import { driveId } from './trial-identifiers.js';
 
 const maxBytes = 2 * 1024 * 1024;
 const maxPages = 10;
 const maxFacts = 60;
-
-export const driveId = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export function readDrivePdf(fileId: string, accessToken: string, transport = fetch) {
   if (!driveId.test(fileId)) throw new Error('Invalid Drive file ID');

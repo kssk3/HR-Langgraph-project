@@ -101,6 +101,28 @@ guard, and the settings listed in [the environment template](.env.example).
   a 120-second idle-in-transaction limit on the job connection. Returning from
   an in-flight external operation cannot restore an expired claim.
 
+### Check trial configuration before starting
+
+From `backend/`, build and then check the settings supplied in the command's
+environment. Use the trial settings in the environment template, including
+`HR_EXTERNAL_TRIAL=1`. The command does not load environment files.
+
+```sh
+npm run build
+npm run check:trial
+```
+
+Exit status 0 confirms configuration format only. The check does not open the
+Google credential file, connect to PostgreSQL or a provider, bind a port, or
+start tracing or workers. File existence, live connectivity and permissions
+still require separate checks.
+
+Exit status 1 lists the missing or invalid setting names without their values.
+Correct those settings and rerun the same command. Use different tokens for
+intake and administrator approval, and different Notion data sources for
+approval and final cards. The default synthetic server can still start with
+only its own settings.
+
 ### Reconcile an unconfirmed Notion card
 
 After migration `007_trial_card_claim_age.sql`, use an authorized read-only

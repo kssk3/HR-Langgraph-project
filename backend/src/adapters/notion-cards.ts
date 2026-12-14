@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { notionId, notionToken } from './trial-identifiers.js';
 import type { CardPublisher, CardRef, ScreeningCard } from '../contracts/index.js';
 
 const origin = 'https://api.notion.com/v1';
@@ -6,12 +7,6 @@ const apiVersion = '2025-09-03';
 const titleProperty = 'Name';
 const keyProperty = 'Request Key';
 
-const notionId = z.string()
-  .regex(/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i)
-  .transform(value => {
-    const id = value.toLowerCase().replaceAll('-', '');
-    return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-');
-  });
 const safeNotionUrl = z.url({ protocol: /^https$/ }).refine(value => {
   const url = URL.parse(value);
   return url !== null && !url.username && !url.password;
@@ -83,7 +78,7 @@ export function createNotionCardPublisher({
   if (!approval.success || !final.success || approval.data === final.data) {
     throw new Error('Configure two separate Notion data sources.');
   }
-  if (!/^[!-~]+$/.test(token)) throw new Error('Configure a Notion integration token.');
+  if (!notionToken.test(token)) throw new Error('Configure a Notion integration token.');
   const ids = { approval: approval.data, final: final.data };
 
   async function post(path: string, body: string, failure: string): Promise<unknown> {

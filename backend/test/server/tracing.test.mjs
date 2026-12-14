@@ -12,6 +12,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
+import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
+import { createScreeningRunner } from '../../dist/graph/runner.js';
 import { mapResult } from '../../dist/server/graph-result.js';
 import { makeGraphScreening } from '../../dist/adapters/graph-screening.js';
 import { syntheticGraphDeps } from '../../dist/adapters/synthetic-graph-deps.js';
@@ -123,14 +125,14 @@ async function waitFor(observe) {
   assert.fail('Timed out waiting for the synthetic API');
 }
 
-async function completeScreening(tracing) {
+async function completeScreening(tracing, extraEnv) {
   const port = await freePort();
-  const { child, closed, output } = launch(port, tracing);
+  const { child, closed, output } = launch(port, tracing, extraEnv);
   const target = `http://127.0.0.1:${port}/v1/candidate`;
   const intake = {
     role: 'trace-private-role',
     drive_file_id: 'trace-private-document',
-    idempotency_key: `trace-private-idempotency-${tracing}`,
+    idempotency_key: `trace-private-idempotency-${randomBytes(8).toString('hex')}`,
   };
   const authorization = `Bearer ${token}`;
   let threadId;
@@ -197,6 +199,16 @@ test('does not export a trace while the API flag is off even with Langfuse keys'
   const { saved } = await completeScreening('0');
   assert.equal(saved.traceId, undefined);
   assert.equal(requests.length, requestStart);
+});
+
+test('default synthetic startup ignores invalid trial-only settings', async () => {
+  const { saved } = await completeScreening('0', {
+    HR_TRIAL_DRIVE_FILE_ID: 'invalid/trial/file',
+    HR_TRIAL_GOOGLE_CREDENTIALS_FILE: '/nonexistent/trial-fixture.json',
+    HR_TRIAL_ADMIN_TOKEN: 'invalid-trial-fixture-token',
+    OPENAI_API_KEY: '',
+  });
+  assert.equal(saved.traceId, undefined);
 });
 
 test('rejects enabled tracing with incomplete settings before opening the API', async () => {
@@ -287,21 +299,58 @@ test('two workers cannot enter the same graph while a result is uncommitted', as
   }
 });
 
-test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts', { timeout: 20000 }, async t => {
+test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts', { timeout: 20000 },
+  t => verifyRestartRecovery(t, false));
+
+test('resumes saved consensus writes when the publish checkpoint was not committed', { timeout: 20000 },
+  t => verifyRestartRecovery(t, true));
+
+async function verifyRestartRecovery(t, holdPublishCheckpoint) {
   const pool = new pg.Pool({ connectionString: databaseUrl });
   t.after(() => pool.end());
   await migrateScreeningJobs(pool);
-  const threadId = await screeningJobs(pool).accept('worker-test', {
+  const ownerId = holdPublishCheckpoint ? 'worker-restart-pending' : 'worker-restart-committed';
+  const jobs = screeningJobs(pool);
+  const threadId = await jobs.accept(ownerId, {
     drive_file_id: 'restart-document', role: 'backend_developer', idempotency_key: 'worker-restart',
   });
+  const saver = new PostgresSaver(pool);
+  const graph = createScreeningRunner(syntheticGraphDeps, saver);
+  const publicationChannel = 'branch:to:publish';
+
+  async function pendingPublication() {
+    const saved = await saver.getTuple({ configurable: { thread_id: threadId } });
+    return saved?.pendingWrites?.some(([, channel]) => channel === publicationChannel);
+  }
+
+  async function assertInterruptedState() {
+    const snapshot = await graph.read(threadId);
+    assert.equal(snapshot.values.status, 'running');
+    assert.ok(snapshot.values.resumeFacts.length > 0);
+    assert.deepEqual(snapshot.next, []);
+    assert.equal(await pendingPublication(), true);
+  }
+
   const script = `
     import pg from 'pg';
+    import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
     import { processNextScreening } from './dist/server/screening-worker.js';
     import { openScreeningRunner } from './dist/persistence/screening-runner.js';
     import { syntheticGraphDeps } from './dist/adapters/synthetic-graph-deps.js';
     import { makeGraphScreening } from './dist/adapters/graph-screening.js';
     import { mapResult } from './dist/server/graph-result.js';
     const mode = process.argv[1];
+    if (mode === 'pause' && process.env.HOLD_PUBLISH_CHECKPOINT === '1') {
+      const put = PostgresSaver.prototype.put;
+      PostgresSaver.prototype.put = async function (config, checkpoint, metadata, versions) {
+        // Leave the consensus writes durable while holding the next root checkpoint.
+        if (!config.configurable?.checkpoint_ns && Object.hasOwn(versions, ${JSON.stringify(publicationChannel)})) {
+          process.stdout.write('PUBLISH_CHECKPOINT_HELD\\n');
+          await new Promise(() => {});
+        }
+        return put.call(this, config, checkpoint, metadata, versions);
+      };
+    }
     const deps = { ...syntheticGraphDeps,
       extractFacts: mode === 'resume' ? async () => { throw Error('Repeated document read'); } : syntheticGraphDeps.extractFacts,
       publish: async () => {
@@ -318,7 +367,9 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
       // A database that has just restarted can refuse the first checkpoint read; the
       // worker then schedules a retry, so keep polling as the real worker loop does.
       for (let attempt = 0; attempt < 40; attempt++) {
-        await processNextScreening(pool, log, run, work => work(), { limit: 5, baseDelayMs: 50 });
+        await processNextScreening(pool, log, run, work => work(), {
+          limit: 5, baseDelayMs: 50, ownerId: process.env.OWNER_ID,
+        });
         if (mode === 'pause') break;
         const { rows } = await pool.query(
           'SELECT completed_result IS NOT NULL OR execution_failed AS done FROM screening_jobs WHERE thread_id = $1',
@@ -333,7 +384,13 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
   `;
   function spawnWorker(mode) {
     const child = spawn(process.execPath, ['--input-type=module', '-e', script, mode], {
-      cwd: backend, env: { DATABASE_URL: databaseUrl, THREAD_ID: threadId }, timeout: 8000, killSignal: 'SIGKILL',
+      cwd: backend,
+      env: {
+        DATABASE_URL: databaseUrl, THREAD_ID: threadId, OWNER_ID: ownerId,
+        HOLD_PUBLISH_CHECKPOINT: holdPublishCheckpoint ? '1' : '0',
+      },
+      timeout: 8000,
+      killSignal: 'SIGKILL',
     });
     const closed = once(child, 'close');
     let output = '';
@@ -343,6 +400,15 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
   const stopped = spawnWorker('pause');
   try {
     await waitFor(() => stopped.output().includes('PUBLISH_ENTERED'));
+    if (holdPublishCheckpoint) {
+      await waitFor(() => stopped.output().includes('PUBLISH_CHECKPOINT_HELD'));
+      await waitFor(pendingPublication);
+      await assertInterruptedState();
+      t.diagnostic('Before SIGKILL: saved facts and publication write, running with no next node');
+    } else {
+      await waitFor(async () => (await graph.read(threadId)).next.includes('publish'));
+    }
+    assert.equal((await jobs.find(threadId)).completed_result, null);
   } finally {
     stopped.child.kill('SIGKILL');
     assert.deepEqual(await stopped.closed, [null, 'SIGKILL']);
@@ -352,14 +418,46 @@ test('resumes a checkpoint after a worker exits and PostgreSQL itself restarts',
   pool.on('error', () => {});
   await database.stop();
   await database.start();
+  if (holdPublishCheckpoint) {
+    await assertInterruptedState();
+    t.diagnostic('After PostgreSQL restart: the same pending publication is recoverable');
+  }
   const resumed = spawnWorker('resume');
   assert.deepEqual(await resumed.closed, [0, null]);
-  assert.equal(resumed.output().match(/PUBLISH_ENTERED/g)?.length, 1);
-  const stored = await screeningJobs(pool).find(threadId);
+  const stored = await jobs.find(threadId);
+  assert.equal(resumed.output().match(/PUBLISH_ENTERED/g)?.length, 1,
+    `Expected one publication after restart, execution_failed=${stored.execution_failed}`);
   assert.equal(stored.completed_result?.finalDecision.code, 'advance_to_interview');
+  assert.equal(stored.execution_failed, false);
   const replay = spawnWorker('resume');
   assert.deepEqual(await replay.closed, [0, null]);
   assert.equal(replay.output(), '');
+}
+
+test('returns saved published and held checkpoints without executing the graph again', async t => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  t.after(() => pool.end());
+  const saver = new PostgresSaver(pool);
+  const initial = await openScreeningRunner(databaseUrl, syntheticGraphDeps);
+  t.after(() => initial.close());
+  const restored = await openScreeningRunner(databaseUrl, {
+    ...syntheticGraphDeps,
+    extractFacts: () => assert.fail('Reread a document for a terminal checkpoint'),
+    publish: () => assert.fail('Published again for a terminal checkpoint'),
+  });
+  t.after(() => restored.close());
+
+  for (const [role, status] of [['backend_developer', 'published'], ['synthetic_hold', 'needs_review']]) {
+    const threadId = randomBytes(16).toString('hex');
+    const input = { caseId: threadId, driveFileId: 'terminal-document', role, policyVersion: 'v1' };
+    const saved = await initial.run(threadId, input);
+    assert.equal(saved.status, status);
+    const config = { configurable: { thread_id: threadId } };
+    const checkpoint = await saver.getTuple(config);
+    assert.ok(checkpoint);
+    assert.deepEqual(await restored.run(threadId, input), saved);
+    assert.deepEqual(await saver.getTuple(config), checkpoint);
+  }
 });
 
 test('retrieves a completed checkpoint without repeating publication after a write timeout', async t => {

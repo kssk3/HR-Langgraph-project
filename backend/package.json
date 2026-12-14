@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server/main.js",
+    "check:trial": "node dist/server/check-trial.js",
     "test": "npm run test:graph && node --test test/server/*.test.mjs",
     "test:graph": "npm run build && vitest run test/graph"
   },

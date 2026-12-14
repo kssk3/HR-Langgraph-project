@@ -145,7 +145,9 @@ export async function openScreeningRunner(
                     const snapshot = await runner.read(threadId);
                     if (!snapshot.values.caseId)
                         return runner.start(threadId, input);
-                    if (snapshot.next.length > 0) return runner.resume(threadId);
+                    // Pending writes can empty "next" before the graph reaches a terminal state.
+                    if (snapshot.next.length > 0 || snapshot.values.status === "running")
+                        return runner.resume(threadId);
                     return snapshot.values;
                 });
             },

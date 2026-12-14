@@ -5,7 +5,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { CardKind, CardRef } from '../contracts/index.js';
 import {
-  cardReference, heldScreening, recordedApproval, type HeldScreening, type RecordedApproval,
+  cardReference, heldScreening, recordedApproval, trialOwner, type HeldScreening, type RecordedApproval,
 } from '../contracts/index.js';
 import { completedScreening, type CompletedScreening, type IntakeRequest } from '../contracts/index.js';
 
@@ -27,12 +27,12 @@ export type SavedDossier = z.infer<typeof savedDossier>;
 
 const cardDeliveryColumns = {
   approval: {
-    page: 'approval_card', claimed: 'approval_card_claimed',
-    invalid: 'approval_card_payload_invalid', eligible: 'held_result',
+    page: 'approval_card', claimed: 'approval_card_claimed', claimedAt: 'approval_card_claimed_at',
+    invalid: 'approval_card_payload_invalid', eligible: 'held_result IS NOT NULL',
   },
   final: {
-    page: 'final_card', claimed: 'final_card_claimed',
-    invalid: 'final_card_payload_invalid', eligible: 'approval',
+    page: 'final_card', claimed: 'final_card_claimed', claimedAt: 'final_card_claimed_at',
+    invalid: 'final_card_payload_invalid', eligible: `(approval IS NOT NULL OR (completed_result IS NOT NULL AND owner_id = '${trialOwner}'))`,
   },
 };
 
@@ -43,7 +43,7 @@ export async function migrateScreeningJobs(pool: Pool) {
     await client.query('SELECT pg_advisory_xact_lock(40931, 1)');
     for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql',
       '003_screening_execution_failure.sql', '004_screening_request_id.sql',
-      '005_screening_checkpoint_retry.sql']) {
+      '005_screening_checkpoint_retry.sql', '006_screening_delivery_retry.sql', '007_trial_card_claim_age.sql']) {
       const migration = new URL(`../../migrations/${name}`, import.meta.url);
       await client.query(await readFile(migration, 'utf8'));
     }
@@ -139,10 +139,10 @@ export function screeningJobs(pool: Pick<Pool, 'query'>) {
     },
 
     async claimCard(threadId: string, kind: CardKind) {
-      const { page, claimed, invalid, eligible } = cardDeliveryColumns[kind];
+      const { page, claimed, claimedAt, invalid, eligible } = cardDeliveryColumns[kind];
       const result = await pool.query(
-        `UPDATE screening_jobs SET ${claimed} = true, ${invalid} = false
-         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND NOT ${claimed} AND ${page} IS NULL`,
+        `UPDATE screening_jobs SET ${claimed} = true, ${claimedAt} = clock_timestamp(), ${invalid} = false
+         WHERE thread_id = $1 AND ${eligible} AND NOT ${claimed} AND ${page} IS NULL`,
         [threadId],
       );
       return result.rowCount === 1;
@@ -152,7 +152,7 @@ export function screeningJobs(pool: Pick<Pool, 'query'>) {
       const { page, claimed, invalid, eligible } = cardDeliveryColumns[kind];
       await pool.query(
         `UPDATE screening_jobs SET ${invalid} = true
-         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND NOT ${claimed} AND ${page} IS NULL`,
+         WHERE thread_id = $1 AND ${eligible} AND NOT ${claimed} AND ${page} IS NULL`,
         [threadId],
       );
     },
@@ -161,9 +161,27 @@ export function screeningJobs(pool: Pick<Pool, 'query'>) {
       const { page, invalid, eligible } = cardDeliveryColumns[kind];
       await pool.query(
         `UPDATE screening_jobs SET ${page} = $2, ${invalid} = false
-         WHERE thread_id = $1 AND ${eligible} IS NOT NULL AND ${page} IS NULL`,
+         WHERE thread_id = $1 AND ${eligible} AND ${page} IS NULL`,
         [threadId, JSON.stringify(card)],
       );
+    },
+
+    async reserveTrialDelivery() {
+      const result = await pool.query<{ thread_id: string }>(
+        `UPDATE screening_jobs SET delivery_after = now() + interval '5 seconds'
+         WHERE thread_id = (
+           SELECT thread_id FROM screening_jobs
+           WHERE owner_id = $1 AND (delivery_after IS NULL OR delivery_after <= now())
+             AND ((held_result IS NOT NULL AND approval_card IS NULL AND NOT approval_card_payload_invalid)
+               OR ((approval IS NOT NULL OR completed_result IS NOT NULL)
+                 AND final_card IS NULL AND NOT final_card_payload_invalid))
+           ORDER BY delivery_after NULLS FIRST, thread_id
+           LIMIT 1 FOR UPDATE SKIP LOCKED
+         )
+         RETURNING thread_id`,
+        [trialOwner],
+      );
+      return result.rows[0]?.thread_id;
     },
 
     async find(threadId: string) {

@@ -12,7 +12,8 @@
     "check": "astro check",
     "test": "node --test \"test/**/*.test.ts\"",
     "mock": "node mock/server.ts",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:trial": "playwright test -c playwright.trial.config.mjs"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

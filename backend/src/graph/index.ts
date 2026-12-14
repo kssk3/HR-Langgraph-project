@@ -1,1 +1,1 @@
-export { finishTracing, recordSyntheticScreening, startTracing } from "./tracing.js";
+export { finishTracing, recordSyntheticScreening, recordServerScreening, startTracing } from "./tracing.js";

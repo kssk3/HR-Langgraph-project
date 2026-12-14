@@ -2,3 +2,5 @@
 export * from './approval.js';
 export * from './card-publisher.js';
 export * from './screening.js';
+
+export { trialAdmin, trialOwner } from './trial.js';

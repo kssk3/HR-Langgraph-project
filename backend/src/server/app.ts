@@ -19,6 +19,7 @@ interface AppOptions {
   verifyAdmin?: VerifyAdmin;
   logger?: boolean;
   enqueueOnly?: boolean;
+  allowedDriveFileId?: string;
 }
 
 type Jobs = ReturnType<typeof screeningJobs>;
@@ -58,9 +59,10 @@ async function runInProcess(
 
 function registerIntake(
   app: FastifyInstance,
-  { authenticate, enqueueOnly, run }: {
+  { authenticate, enqueueOnly, allowedDriveFileId, run }: {
     authenticate: AppOptions['authenticate'];
     enqueueOnly: boolean;
+    allowedDriveFileId?: string;
     run: (log: FastifyBaseLogger, job: SyntheticJob) => Promise<void>;
   },
   jobs: Jobs,
@@ -79,6 +81,9 @@ function registerIntake(
     }
 
     const input = validated.data;
+    if (allowedDriveFileId && input.drive_file_id !== allowedDriveFileId) {
+      return reply.code(403).send(errorBody('intake_forbidden', 'This Drive file is outside the test scope.'));
+    }
     let threadId: string | null;
     try {
       threadId = await jobs.accept(owner, input, request.id);
@@ -162,7 +167,7 @@ function registerApproval(
 }
 
 export function buildApp({
-  pool, authenticate, runScreening = runSyntheticScreening, cardPublisher, verifyAdmin, logger = false, enqueueOnly = false,
+  pool, authenticate, runScreening = runSyntheticScreening, cardPublisher, verifyAdmin, logger = false, enqueueOnly = false, allowedDriveFileId,
 }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 4096, requestIdHeader: false, genReqId: () => randomUUID() });
   const jobs = screeningJobs(pool);
@@ -174,6 +179,7 @@ export function buildApp({
   registerIntake(app, {
     authenticate,
     enqueueOnly,
+    allowedDriveFileId,
     run: (log, job) => runInProcess(log, jobs, approvals, runScreening, job),
   }, jobs);
   registerDossier(app, authenticate, jobs);

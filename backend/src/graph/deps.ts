@@ -22,6 +22,8 @@ export type Deps = {
         mine: Review,
         other: Review,
         facts: Fact[],
+        band: BandResult | null,
+        pins: Pins | null,
     ) => Promise<{
         updated: Review;
         keptOrChanged: "kept" | "changed";

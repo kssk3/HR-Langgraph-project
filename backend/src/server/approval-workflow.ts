@@ -1,7 +1,7 @@
 import type { CardKind, CardPublisher, CardRef, ScreeningCard } from '../contracts/index.js';
 import type { SavedDossier, screeningJobs } from '../persistence/screening-jobs.js';
 import {
-  cardReference, heldScreening, referencesKnownFacts, type AdminApprovalInput, type HeldScreening,
+  cardReference, heldScreening, referencesKnownFacts, trialAdmin, trialOwner, type AdminApprovalInput, type HeldScreening,
 } from '../contracts/index.js';
 import { dossier } from '../contracts/index.js';
 
@@ -18,9 +18,23 @@ function deliveryStatus(card: CardRef | null, payloadInvalid: boolean) {
   return payloadInvalid ? 'failed' : 'pending_confirmation';
 }
 
+function finalPublication(job: SavedDossier, version: string) {
+  return {
+    status: deliveryStatus(job.final_card, job.final_card_payload_invalid),
+    key: finalKey(job.thread_id, version),
+    pageId: job.final_card?.pageId ?? null,
+    url: job.final_card?.url ?? null,
+    error: job.final_card_payload_invalid ? { code: 'card_payload_invalid' } : null,
+  };
+}
+
 export function screeningDossier(job: SavedDossier) {
   const base = dossier(job.thread_id, job.completed_result, job.execution_failed);
-  if (!job.held_result) return base;
+  if (!job.held_result) {
+    return job.owner_id === trialOwner && job.completed_result
+      ? { ...base, publication: finalPublication(job, job.completed_result.finalDecision.version) }
+      : base;
+  }
   const { state, adminReviewRequest } = job.held_result;
   const approval = job.approval;
   return {
@@ -40,13 +54,7 @@ export function screeningDossier(job: SavedDossier) {
       },
       approval: approval ? { eventId: approval.eventId, verifiedAdminId: approval.verifiedAdminId } : null,
     },
-    publication: approval ? {
-      status: deliveryStatus(job.final_card, job.final_card_payload_invalid),
-      key: finalKey(job.thread_id, approval.finalDecision.version),
-      pageId: job.final_card?.pageId ?? null,
-      url: job.final_card?.url ?? null,
-      error: job.final_card_payload_invalid ? { code: 'card_payload_invalid' } : null,
-    } : base.publication,
+    publication: approval ? finalPublication(job, approval.finalDecision.version) : base.publication,
   };
 }
 
@@ -100,31 +108,64 @@ export function screeningApprovals(
     }
   }
 
+  async function deliverApproval(job: SavedDossier, cardPublisher: CardPublisher) {
+    if (!job.held_result || job.approval_card) return;
+    const { adminReviewRequest: request, state } = job.held_result;
+    const selectedIds = new Set([...request.evidenceIds, ...request.checks.flatMap(check => check.evidenceIds)]);
+    await deliver(job, {
+      kind: 'approval',
+      key: approvalKey(job.thread_id),
+      title: '심사 결과 관리자 승인 요청',
+      sections: [
+        `미합의 사유: ${request.reason}`,
+        ...request.checks.map(check => `확인할 내용: ${check.question} [${check.evidenceIds.join(', ')}]`),
+        ...state.resumeFacts.filter(fact => selectedIds.has(fact.id))
+          .map(fact => `근거 ${fact.id}: ${fact.statement}`),
+      ],
+    }, cardPublisher);
+  }
+
+  async function deliverFinal(job: SavedDossier, cardPublisher: CardPublisher) {
+    if (job.final_card) return;
+    const decision = job.approval?.finalDecision ?? job.completed_result?.finalDecision;
+    if (!decision) return;
+    const questions = job.approval?.interviewQuestions ??
+      job.held_result?.state.interviewQuestions ?? job.completed_result?.interviewQuestions ?? [];
+    const sections = [
+      `결정: ${decision.code}`,
+      `결정 근거: ${decision.evidenceIds.join(', ')}`,
+      ...questions.map(question => `면접 질문: ${question.text}`),
+    ];
+    if (job.approval) {
+      sections.push(`승인 사유: ${job.approval.finalDecision.reason}`, `확인된 관리자: ${job.approval.verifiedAdminId}`);
+    }
+    await deliver(job, {
+      kind: 'final',
+      key: finalKey(job.thread_id, decision.version),
+      title: job.approval ? '관리자 승인 후 심사 결과' : '합성 서류 심사 결과',
+      sections,
+    }, cardPublisher);
+  }
+
   return {
     async recordHeld(threadId: string, result: HeldScreening) {
       await jobs.hold(threadId, heldScreening.parse(result));
       if (!publisher) return;
       const job = await jobs.find(threadId);
-      if (!job?.held_result || job.approval_card) return;
+      if (job) await deliverApproval(job, publisher);
+    },
 
-      const { adminReviewRequest: request, state } = job.held_result;
-      const selectedIds = new Set([...request.evidenceIds, ...request.checks.flatMap(check => check.evidenceIds)]);
-      await deliver(job, {
-        kind: 'approval',
-        key: approvalKey(job.thread_id),
-        title: '심사 결과 관리자 승인 요청',
-        sections: [
-          `미합의 사유: ${request.reason}`,
-          ...request.checks.map(check => `확인할 내용: ${check.question} [${check.evidenceIds.join(', ')}]`),
-          ...state.resumeFacts.filter(fact => selectedIds.has(fact.id))
-            .map(fact => `근거 ${fact.id}: ${fact.statement}`),
-        ],
-      }, publisher);
+    async deliverTrial(threadId: string) {
+      if (!publisher) return;
+      const job = await jobs.find(threadId);
+      if (!job || job.owner_id !== trialOwner) return;
+      if (job.approval || job.completed_result) await deliverFinal(job, publisher);
+      else await deliverApproval(job, publisher);
     },
 
     async approve(threadId: string, input: AdminApprovalInput, verifiedAdminId: string) {
       let job = await jobs.find(threadId);
-      if (!job) return { kind: 'not_found' } as const;
+      if (!job || (verifiedAdminId === trialAdmin && job.owner_id !== trialOwner)) return { kind: 'not_found' } as const;
       const { held_result: heldResult } = job;
       const requestKey = approvalKey(job.thread_id);
       if (!publisher || !heldResult || input.requestKey !== requestKey ||
@@ -151,21 +192,9 @@ export function screeningApprovals(
       });
       if (!recorded) return { kind: 'conflict' } as const;
 
-      if (!job.final_card) {
-        await deliver(job, {
-          kind: 'final',
-          key: finalKey(job.thread_id, finalDecision.version),
-          title: '관리자 승인 후 심사 결과',
-          sections: [
-            `결정: ${finalDecision.code}`,
-            `승인 사유: ${finalDecision.reason}`,
-            `결정 근거: ${finalDecision.evidenceIds.join(', ')}`,
-            `확인된 관리자: ${verifiedAdminId}`,
-            ...(interviewQuestions ?? heldResult.state.interviewQuestions)
-              .map(question => `면접 질문: ${question.text}`),
-          ],
-        }, publisher);
-      }
+      await deliverFinal({ ...job, approval: {
+        eventId: input.eventId, verifiedAdminId, finalDecision, interviewQuestions,
+      } }, publisher);
       const updated = await jobs.find(job.thread_id);
       return updated ? { kind: 'accepted', dossier: screeningDossier(updated) } as const : { kind: 'not_found' } as const;
     },

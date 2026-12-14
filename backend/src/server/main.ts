@@ -1,11 +1,14 @@
-import { timingSafeEqual } from 'node:crypto';
+import { bearerIdentity } from './bearer.js';
+import type { openTrialConfig } from './trial-config.js';
+import { trialOwner } from '../contracts/index.js';
+import { startCardDeliveryWorker } from './card-delivery-worker.js';
 import { useCompensationMcp } from '../adapters/compensation-mcp.js';
 import pg from 'pg';
 import { z } from 'zod';
 import { mapResult } from './graph-result.js';
 import { makeGraphScreening } from '../adapters/graph-screening.js';
 import { syntheticGraphDeps, syntheticPolicyVersion } from '../adapters/synthetic-graph-deps.js';
-import { finishTracing, recordSyntheticScreening, startTracing } from '../graph/index.js';
+import { finishTracing, recordServerScreening, startTracing } from '../graph/index.js';
 import { migrateScreeningJobs } from '../persistence/screening-jobs.js';
 import { openScreeningRunner } from '../persistence/screening-runner.js';
 import { buildApp } from './app.js';
@@ -13,6 +16,7 @@ import { startScreeningWorker } from './screening-worker.js';
 
 const configSchema = z.object({
   HR_SYNTHETIC_MODE: z.literal('1'),
+  HR_EXTERNAL_TRIAL: z.enum(['0', '1']).default('0'),
   HR_SYNTHETIC_TOKEN: z.string().regex(/^[a-fA-F0-9]{32,}$/),
   HR_COMPENSATION_MCP_URL: z.preprocess(
     value => value === '' ? undefined : value,
@@ -41,7 +45,8 @@ const tracingConfigSchema = z.object({
 });
 
 const config = configSchema.safeParse(process.env);
-const tracingConfig = process.env.HR_LANGFUSE_TRACING === '1'
+const trialMode = config.success && config.data.HR_EXTERNAL_TRIAL === '1';
+const tracingConfig = (trialMode || process.env.HR_LANGFUSE_TRACING === '1')
   ? tracingConfigSchema.safeParse(process.env)
   : undefined;
 if (!config.success) {
@@ -51,12 +56,21 @@ if (!config.success) {
   process.stderr.write('Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and a valid LANGFUSE_BASE_URL to enable Langfuse tracing.\n');
   process.exitCode = 1;
 } else {
-  await startServer(config.data, tracingConfig?.data);
+  try {
+    const trial = trialMode
+      ? await (await import('./trial-config.js')).openTrialConfig(process.env, config.data.HR_SYNTHETIC_TOKEN)
+      : undefined;
+    await startServer(config.data, tracingConfig?.data, trial);
+  } catch {
+    process.stderr.write('External trial setup failed. Check the required test-only settings.\n');
+    process.exitCode = 1;
+  }
 }
 
 async function startServer(
   { DATABASE_URL: database, HR_SYNTHETIC_TOKEN: token, PORT: port, HR_COMPENSATION_MCP_URL: compensationMcp }: z.infer<typeof configSchema>,
   tracing: z.infer<typeof tracingConfigSchema> | undefined,
+  trial: Awaited<ReturnType<typeof openTrialConfig>> | undefined,
 ) {
   const pool = new pg.Pool({
     host: database.hostname,
@@ -67,30 +81,30 @@ async function startServer(
     connectionTimeoutMillis: 2000,
     statement_timeout: 2000,
   });
-  const expected = Buffer.from(`Bearer ${token}`);
+  const ownerId = trial ? trialOwner : "local-synthetic";
+  const mode = trial ? "external-trial" : "synthetic";
   const app = buildApp({
     pool,
     logger: true,
     enqueueOnly: true,
-    authenticate(authorization) {
-      if (!authorization) return undefined;
-      const supplied = Buffer.from(authorization);
-      if (supplied.length === expected.length && timingSafeEqual(expected, supplied)) return 'local-synthetic';
-      return undefined;
-    },
+    authenticate: bearerIdentity(token, ownerId),
+    cardPublisher: trial?.publisher,
+    verifyAdmin: trial?.verifyAdmin,
+    allowedDriveFileId: trial?.driveFileId,
   });
   pool.on('error', () => app.log.error('Idle database connection failed'));
 
   let closing = false;
   let closeRunner: (() => Promise<void>) | undefined;
   let stopWorker: (() => Promise<void>) | undefined;
+  let stopDelivery: (() => Promise<void>) | undefined;
   async function close() {
     if (closing) return;
     closing = true;
     try {
       await app.close();
     } finally {
-      await stopWorker?.();
+      await Promise.all([stopWorker?.(), stopDelivery?.()]);
       const [poolResult, tracingResult, runnerResult] =
         await Promise.allSettled([pool.end(), finishTracing(), closeRunner?.()]);
       if (runnerResult.status === 'rejected') {
@@ -110,16 +124,19 @@ async function startServer(
         publicKey: tracing.LANGFUSE_PUBLIC_KEY,
         secretKey: tracing.LANGFUSE_SECRET_KEY,
         baseUrl: tracing.LANGFUSE_BASE_URL.href.replace(/\/+$/, ''),
-      });
+      }, mode);
     }
     await migrateScreeningJobs(pool);
-    const deps = compensationMcp ? useCompensationMcp(compensationMcp, syntheticGraphDeps) : syntheticGraphDeps;
+    const baseDeps = trial?.deps ?? syntheticGraphDeps;
+    const deps = compensationMcp ? useCompensationMcp(compensationMcp, baseDeps) : baseDeps;
     const runner = await openScreeningRunner(database.href, deps, () =>
       app.log.warn({ event: 'screening.checkpoint_pool_disconnected' }));
     closeRunner = runner.close;
     const runScreening = makeGraphScreening(runner, syntheticPolicyVersion, mapResult);
     await app.listen({ host: '127.0.0.1', port });
-    stopWorker = startScreeningWorker(pool, app.log, runScreening, tracing ? recordSyntheticScreening : undefined);
+    stopWorker = startScreeningWorker(pool, app.log, runScreening,
+      tracing ? work => recordServerScreening(work, mode) : undefined, ownerId);
+    if (trial) stopDelivery = startCardDeliveryWorker(pool, app.log, trial.publisher);
   } catch {
     app.log.error('Could not start the synthetic screening API');
     process.exitCode = 1;

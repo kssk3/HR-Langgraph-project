@@ -10,7 +10,9 @@ import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { runSyntheticScreening } from '../../dist/adapters/fake-screening.js';
 import { createNotionCardPublisher } from '../../dist/adapters/notion-cards.js';
-import { migrateScreeningJobs } from '../../dist/persistence/screening-jobs.js';
+import { trialOwner } from '../../dist/contracts/index.js';
+import { migrateScreeningJobs, screeningJobs } from '../../dist/persistence/screening-jobs.js';
+import { screeningApprovals } from '../../dist/server/approval-workflow.js';
 import { buildApp } from '../../dist/server/app.js';
 
 const ownerHeader = `Bearer ${randomUUID()}`;
@@ -793,6 +795,91 @@ test('recovers a review card through approval HTTP retries after its create resp
   });
   assert.deepEqual(await submit(approval), published);
   assert.deepEqual(publisher.creates.map(card => card.kind), ['approval', 'final']);
+});
+
+async function trialDeliveryFixture(kind) {
+  const jobs = screeningJobs(pool);
+  const threadId = await jobs.accept(trialOwner, { ...sample, idempotency_key: randomUUID() });
+  if (kind === 'approval') {
+    await jobs.hold(threadId, heldResult);
+    return { jobs, threadId, key: `${threadId}:admin-review:v1` };
+  }
+  const result = await runSyntheticScreening({ threadId, driveFileId: sample.drive_file_id, role: sample.role });
+  await jobs.complete(threadId, result);
+  return { jobs, threadId, key: `${threadId}:${result.finalDecision.version}` };
+}
+
+async function pendingClaims(threadId) {
+  const { rows } = await observer.query(
+    'SELECT card_kind, claimed_at FROM trial_card_claims_pending WHERE thread_id = $1', [threadId],
+  );
+  return rows;
+}
+
+for (const kind of ['approval', 'final']) {
+  test(`identifies a ${kind} claim interrupted before create and never re-creates it`, async () => {
+    const { jobs, threadId, key } = await trialDeliveryFixture(kind);
+    const publisher = syntheticCards();
+    const stopped = screeningApprovals({
+      ...jobs,
+      async claimCard(id, cardKind) {
+        assert.equal(await jobs.claimCard(id, cardKind), true);
+        throw new Error('Interrupted immediately after the durable claim');
+      },
+    }, publisher);
+
+    const before = (await observer.query('SELECT clock_timestamp() AS now')).rows[0].now;
+    await assert.rejects(stopped.deliverTrial(threadId), /Interrupted immediately after the durable claim/);
+    assert.equal(publisher.creates.length, 0);
+    const [claim] = await pendingClaims(threadId);
+    const after = (await observer.query('SELECT clock_timestamp() AS now')).rows[0].now;
+    assert.equal(claim.card_kind, kind);
+    assert.ok(claim.claimed_at >= before && claim.claimed_at <= after);
+
+    const restarted = screeningApprovals(screeningJobs(observer), publisher);
+    await restarted.deliverTrial(threadId);
+    await restarted.deliverTrial(threadId);
+    assert.deepEqual(publisher.queries.slice(1), [{ kind, key }, { kind, key }]);
+    assert.equal(publisher.creates.length, 0);
+    assert.deepEqual(await pendingClaims(threadId), [claim], 'Lookup does not renew claim age');
+  });
+
+  test(`reconciles a lost ${kind} create response by lookup and clears the pending claim`, async () => {
+    const { jobs, threadId, key } = await trialDeliveryFixture(kind);
+    const publisher = syntheticCards(kind);
+    await screeningApprovals(jobs, publisher).deliverTrial(threadId);
+    assert.equal(publisher.creates.length, 1);
+    const [claim] = await pendingClaims(threadId);
+    assert.equal(claim.card_kind, kind);
+    assert.ok(claim.claimed_at instanceof Date);
+
+    const restarted = screeningApprovals(screeningJobs(observer), publisher);
+    await restarted.deliverTrial(threadId);
+    assert.deepEqual(await pendingClaims(threadId), [claim]);
+    publisher.reveal(key);
+    await restarted.deliverTrial(threadId);
+    await restarted.deliverTrial(threadId);
+    assert.equal(publisher.creates.length, 1);
+    assert.deepEqual((await jobs.find(threadId))[`${kind}_card`], kind === 'approval' ? approvalPage : finalPage);
+    assert.deepEqual(await pendingClaims(threadId), []);
+  });
+}
+
+test('keeps legacy trial claims visible with unknown age and excludes normal confirmation', async () => {
+  const legacy = await trialDeliveryFixture('approval');
+  // Simulate the boolean-only claim written by the pre-migration server.
+  await observer.query('UPDATE screening_jobs SET approval_card_claimed = true WHERE thread_id = $1', [legacy.threadId]);
+  await migrateScreeningJobs(pool);
+  assert.deepEqual(await pendingClaims(legacy.threadId), [{ card_kind: 'approval', claimed_at: null }]);
+  const publisher = syntheticCards();
+  await screeningApprovals(legacy.jobs, publisher).deliverTrial(legacy.threadId);
+  assert.equal(publisher.creates.length, 0);
+
+  const normal = await trialDeliveryFixture('approval');
+  await screeningApprovals(normal.jobs, publisher).deliverTrial(normal.threadId);
+  assert.equal(publisher.creates.length, 1);
+  assert.deepEqual((await normal.jobs.find(normal.threadId)).approval_card, approvalPage);
+  assert.deepEqual(await pendingClaims(normal.threadId), []);
 });
 
 test('cannot reuse an accepted administrator event to approve another case', async context => {

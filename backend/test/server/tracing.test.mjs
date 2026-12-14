@@ -600,7 +600,10 @@ test('external trial downloads a PDF, looks up pinned prompts, and recovers a lo
     assert.equal(provider.cards.size, 1);
     assert.equal(provider.downloads, 1);
     assert.equal(provider.modelInputs.length, 4);
-    assert.deepEqual(provider.prompts.map(p => p.version ?? p.label).sort(), ['3', '5', 'production', 'production']);
+    assert.deepEqual(provider.prompts.map(p => `${p.name}:${p.version ?? p.label}`).sort(), [
+      'screen-hr:5', 'screen-hr:5', 'screen-hr:production',
+      'screen-tech:3', 'screen-tech:3', 'screen-tech:production',
+    ]);
     assert.deepEqual(provider.diagnostics, []);
     provider.requestHold();
     const heldResponse = await send('/screen', { ...intake, idempotency_key: 'trial-hold' });

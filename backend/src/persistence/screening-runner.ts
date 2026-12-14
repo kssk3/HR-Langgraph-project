@@ -132,8 +132,10 @@ export async function openScreeningRunner(
         const runner = createScreeningRunner(deps, saver);
         return {
             close: () => saver.end(),
-            // `claimSignal` aborts when the worker loses its job lock. The next checkpoint
-            // read or write then stops this run, so a recovering worker is the only writer.
+            // After `claimSignal` aborts, this run starts no new checkpoint calls.
+            // A timeout can drain dispatched calls before releasing a healthy job lock.
+            // If the connection drops, PostgreSQL can release the lock while calls are still draining.
+            // A write already sent on a separate connection can still finish.
             run(
                 threadId: string,
                 input: Parameters<typeof runner.start>[1],

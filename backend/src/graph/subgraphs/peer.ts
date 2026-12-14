@@ -30,8 +30,8 @@ export function buildPeerReview(
 
         // 2) 상대 초안을 읽고 유지 / 변경 기록
         const [t2, h2] = await Promise.all([
-            deps.crossReview("tech", tech, hr, s.resumeFacts),
-            deps.crossReview("hr", hr, tech, s.resumeFacts),
+            deps.crossReview("tech", tech, hr, s.resumeFacts, s.compensation, s.promptVersions),
+            deps.crossReview("hr", hr, tech, s.resumeFacts, s.compensation, s.promptVersions),
         ]);
 
         const conflictId = s.conflictReasons.find((conflict) => !conflict.resolved)?.id ?? null;

@@ -27,11 +27,11 @@ export type SavedDossier = z.infer<typeof savedDossier>;
 
 const cardDeliveryColumns = {
   approval: {
-    page: 'approval_card', claimed: 'approval_card_claimed',
+    page: 'approval_card', claimed: 'approval_card_claimed', claimedAt: 'approval_card_claimed_at',
     invalid: 'approval_card_payload_invalid', eligible: 'held_result IS NOT NULL',
   },
   final: {
-    page: 'final_card', claimed: 'final_card_claimed',
+    page: 'final_card', claimed: 'final_card_claimed', claimedAt: 'final_card_claimed_at',
     invalid: 'final_card_payload_invalid', eligible: `(approval IS NOT NULL OR (completed_result IS NOT NULL AND owner_id = '${trialOwner}'))`,
   },
 };
@@ -43,7 +43,7 @@ export async function migrateScreeningJobs(pool: Pool) {
     await client.query('SELECT pg_advisory_xact_lock(40931, 1)');
     for (const name of ['001_screening_jobs.sql', '002_screening_approval.sql',
       '003_screening_execution_failure.sql', '004_screening_request_id.sql',
-      '005_screening_checkpoint_retry.sql', '006_screening_delivery_retry.sql']) {
+      '005_screening_checkpoint_retry.sql', '006_screening_delivery_retry.sql', '007_trial_card_claim_age.sql']) {
       const migration = new URL(`../../migrations/${name}`, import.meta.url);
       await client.query(await readFile(migration, 'utf8'));
     }
@@ -139,9 +139,9 @@ export function screeningJobs(pool: Pick<Pool, 'query'>) {
     },
 
     async claimCard(threadId: string, kind: CardKind) {
-      const { page, claimed, invalid, eligible } = cardDeliveryColumns[kind];
+      const { page, claimed, claimedAt, invalid, eligible } = cardDeliveryColumns[kind];
       const result = await pool.query(
-        `UPDATE screening_jobs SET ${claimed} = true, ${invalid} = false
+        `UPDATE screening_jobs SET ${claimed} = true, ${claimedAt} = clock_timestamp(), ${invalid} = false
          WHERE thread_id = $1 AND ${eligible} AND NOT ${claimed} AND ${page} IS NULL`,
         [threadId],
       );
